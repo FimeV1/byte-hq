@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.0
+- **Live updates that don't get stuck.** HQ pings open event streams every 15 s and the page reopens a stream that goes
+  quiet, so a connection that died silently (common on phones back from the background) no longer leaves a chat on an
+  old view until you reload. Chats no longer spin forever after a turn ends while the connection was down, a resync
+  mid-turn keeps what already streamed and your reading position, and "No output for…" says when it's HQ that lost
+  the connection rather than the model being quiet.
+- **Messages sent mid-turn steer the model**: they reach it after its current step instead of after the whole turn.
+  The queued row's **Later** button holds one for the end of the turn.
+- **Background jobs** the model starts (shell commands with `background: true`, background subagents) are listed above
+  the message box with their age, and a finished job's result shows in the chat.
+- **Faster loads.** Message lists leave out big base64 data the page never shows (pictures a tool read, attached
+  videos); attached pictures load from a link when they scroll into view. The model still gets everything. A machine
+  that's switched off is noticed once and fails instantly instead of slowing every request by 4 s. HQ gzips its files.
+- **"Go on"** (`auto.goOn`, default 2): a turn that ends by announcing a step it didn't take ("Let me run the tests.")
+  gets "Go on: do that now." instead of looking finished.
+- **Sidebar:** Archive a chat from its menu (the **Archived** section restores it); each list shows its newest 3 chats
+  behind "Show N more"; empty machines are hidden. `auto.tidy` (on by default) archives test-greeting chats and copy
+  chats applied or discarded over a day ago. Nothing is deleted.
+- **Big changes need a review before Apply** (projects.json `bigChange`, default 6 files / 250 lines, docs not
+  counted); press Apply again within 15 minutes to apply anyway. Optional `needsTest` makes Test fail when a change
+  touches matching code without a matching test. See CONFIG.md › Projects.
+- **`plugins/hq-guard`** (optional OpenCode plugin): edits that differ only in spacing land, a model is stopped after 3
+  failed edits to one file, nudged after 20 calls without a change, and questions the card can't answer are sent back.
+- **`models/`** (optional): standing instructions and two skills (find the cause before fixing; prove it before saying
+  done) that help small models.
+- Enter sends on a keyboard, Shift+Enter is a new line, Cmd/Ctrl+Enter always sends; on a phone Enter is a new line.
+- A crash while drawing the page shows what broke and a Reload button instead of a blank window.
+- iOS: no text autosizing, no dark strip under the app on foldable inner screens, and composer chips go icon-only on
+  phones.
+
 ## 0.3.1
 - **Idle compaction** (`auto.idleCompact`, off by default): big Auto chats are summarised while they sit idle, so the
   next message doesn't re-read the whole chat on a local model whose cache has gone. Choose any model on that machine
