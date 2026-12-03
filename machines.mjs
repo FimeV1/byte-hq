@@ -108,7 +108,7 @@ export function createMachines({ configPath, config, backends, fromConfig, usedB
     return { ok: true };
   }
 
-  return { list, test, save, remove };
+  return { list, test, save, remove, writeConfig };
 }
 
 function cleanURL(u) {

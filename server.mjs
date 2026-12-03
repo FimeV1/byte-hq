@@ -808,9 +808,29 @@ async function handle(req, res) {
   if (p.startsWith("/hq/auto/") && auto) {
     try {
       if (p === "/hq/auto/status") return json(res, 200, await auto.status(url.searchParams.get("backend")));
+      if (p === "/hq/auto/models" && req.method === "GET") return json(res, 200, auto.models(), { "Cache-Control": "no-store" });
       const body = JSON.parse((await readBody(req, 32 << 20)).toString("utf8") || "{}");
       if (p === "/hq/auto/send" && req.method === "POST") return json(res, 200, await auto.send(body.backend, body.sessionID, body.text, body.files));
       if (p === "/hq/auto/switch-model" && req.method === "POST") return json(res, 200, await auto.switchModel(body.backend, body.sessionID, body.model));
+      if (p === "/hq/auto/models" && req.method === "POST") {
+        // Settings › Auto: { primary, fallback }, each { providerID, modelID, label?, images? } or null.
+        const one = (m, what) => {
+          if (!m) return null;
+          const ok = (v) => typeof v === "string" && /^[\w.:@/-]{1,200}$/.test(v);
+          if (!ok(m.providerID) || !ok(m.modelID)) throw new Error(`pick a ${what} model`);
+          return { providerID: m.providerID, modelID: m.modelID, label: String(m.label || m.modelID).slice(0, 60), ...(m.images === false ? { images: false } : {}) };
+        };
+        const primary = one(body.primary, "main"), fallback = one(body.fallback, "fallback");
+        if (!primary) throw new Error("Auto needs a main model");
+        const set = auto.setModels(primary, fallback);
+        machines.writeConfig((raw) => {
+          raw.auto = { ...(raw.auto && typeof raw.auto === "object" ? raw.auto : {}), primary: set.primary };
+          if (set.fallback) raw.auto.fallback = set.fallback;
+          else delete raw.auto.fallback;
+        });
+        stamp(`auto: main model ${primary.label}${fallback ? `, fallback ${fallback.label}` : ""} (Settings)`);
+        return json(res, 200, auto.models());
+      }
       if (p === "/hq/auto/review" && req.method === "POST") return json(res, 200, await auto.review(body.backend, body.sessionID, body.turn));
     } catch (e) {
       return json(res, 502, { message: e.message });

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUp, ChevronRight, CircleCheck, Copy, Folder, FolderOpen, KeyRound, Link, LoaderCircle, Monitor, Pencil, Plus, RefreshCw, Shield, SquarePen } from "lucide-react";
 import { api, hq } from "./api";
 import { chatsSpace, createProject, newChat, openMachine, openModal, openModels, projectSpace, toast, useStore } from "./store";
-import type { Backend, GitCheckLogin, GitStatus, Machine, Project, Space } from "./types";
+import type { AutoModel, Backend, GitCheckLogin, GitStatus, Machine, Project, Space } from "./types";
 import { applyTheme, Dialog, savedTheme, type Theme } from "./ui";
 import { formatBytes } from "./Gallery";
 
@@ -198,6 +198,71 @@ function NotificationsRow() {
       {state === "off" && <button type="button" className="btn primary" disabled={busy} onClick={turnOn}>Turn on</button>}
       {state === "on" && <button type="button" className="btn" onClick={test}>Test</button>}
     </div>
+  );
+}
+
+/** Settings › Auto: which model does the work and which takes over when it's busy or down (config.auto). */
+function AutoSection() {
+  const backends = useStore((s) => s.backends);
+  const models = useStore((s) => s.models);
+  const [cur, setCur] = useState<{ primary: AutoModel | null; fallback: AutoModel | null } | null | "off">(null);
+  const [main, setMain] = useState("");
+  const [fb, setFb] = useState("");
+  const [busy, setBusy] = useState(false);
+  const key = (m: { providerID: string; modelID?: string; id?: string } | null) => (m ? `${m.providerID}/${m.modelID ?? m.id}` : "");
+  useEffect(() => {
+    hq.autoModels().then((r) => (setCur(r), setMain(key(r.primary)), setFb(key(r.fallback)))).catch(() => setCur("off"));
+  }, []);
+  if (cur === "off") return null;
+  // Every model on every machine, once (Auto uses the same provider/model on whichever machine the chat is on).
+  const all = new Map<string, { providerID: string; id: string; name: string; images: boolean; tools: boolean }>();
+  for (const b of backends) for (const m of models[b.id] || []) {
+    if (m.enabled === false) continue;
+    const k = key(m);
+    if (!all.has(k)) all.set(k, { providerID: m.providerID, id: m.id, name: m.name, images: !!m.capabilities?.input?.includes("image"), tools: m.capabilities?.tools !== false });
+  }
+  const list = [...all.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
+  const toAuto = (k: string): AutoModel | null => {
+    const m = all.get(k);
+    return m ? { providerID: m.providerID, modelID: m.id, label: m.name, ...(m.images ? {} : { images: false }) } : null;
+  };
+  const changed = cur && (main !== key(cur.primary) || fb !== key(cur.fallback));
+  const save = async () => {
+    const p = toAuto(main);
+    if (!p) return toast("Pick a main model first.", "info");
+    setBusy(true);
+    try {
+      const r = await hq.setAutoModels(p, toAuto(fb));
+      setCur(r);
+      toast("Auto will use these from the next message.", "ok");
+    } catch (e) {
+      toast("Could not save: " + (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const opts = list.map(([k, m]) => <option key={k} value={k}>{m.name}{m.tools ? "" : " (no tools)"} · {m.providerID}</option>);
+  return (
+    <>
+      <div className="field-label">Auto</div>
+      <div className="rows">
+        <div className="rowline">
+          <div className="grow">Main model<small>Does the work and reviews it.{!cur?.primary ? " Pick one to use Auto." : ""}</small></div>
+          <select className="input auto-pick" value={main} onChange={(e) => setMain(e.target.value)} aria-label="Main model">
+            <option value="">{list.length ? "Choose…" : "Add models first"}</option>
+            {opts}
+          </select>
+        </div>
+        <div className="rowline">
+          <div className="grow">Fallback<small>Used when the main model is busy or down.</small></div>
+          <select className="input auto-pick" value={fb} onChange={(e) => setFb(e.target.value)} aria-label="Fallback model">
+            <option value="">None</option>
+            {opts}
+          </select>
+        </div>
+      </div>
+      {changed && <button type="button" className="btn primary" style={{ marginTop: 8 }} disabled={busy || !main} onClick={save}>Save</button>}
+    </>
   );
 }
 
@@ -505,6 +570,7 @@ export function SettingsDialog() {
         ))}
       </div>
       <button type="button" className="btn" style={{ marginTop: 8 }} onClick={() => openMachine()}><Plus size={14} /> Add a machine</button>
+      <AutoSection />
       <div className="field-label">Git</div>
       <div className="rows">
         <div className="rowline">

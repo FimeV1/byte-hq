@@ -91,6 +91,8 @@ The pane then follows the agent while it browses.
 
 ## Auto (`auto`)
 HQ picks the model, reviews the work with a read-only reviewer, and sends fixes back (up to two rounds).
+The main and fallback model can be picked in **Settings › Auto** (saved here, used from the next message; a
+model's extras such as `start` and `busyCheck` are kept only while it stays the same model). The rest is set in this file.
 ```json
 "auto": {
   "primary":  { "providerID": "llama", "modelID": "my-coder", "label": "Desktop coder",

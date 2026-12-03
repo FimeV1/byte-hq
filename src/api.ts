@@ -1,4 +1,4 @@
-import type { Backend, ByteKeyInfo, Media, MediaItem, FileDiff, Form, GitCheckLogin, GitStatus, InboxItem, Job, Machine, ModelCheck, ModelChecks, TestResult, Model, ModelRef, Msg, PermissionRequest, PermissionRule, Project, Session } from "./types";
+import type { AutoModel, Backend, ByteKeyInfo, Media, MediaItem, FileDiff, Form, GitCheckLogin, GitStatus, InboxItem, Job, Machine, ModelCheck, ModelChecks, TestResult, Model, ModelRef, Msg, PermissionRequest, PermissionRule, Project, Session } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -32,6 +32,10 @@ export const hq = {
   projects: () => call<Project[]>("/hq/projects"),
   prefs: () => call<Record<string, unknown>>("/hq/prefs"),
   health: () => call<Record<string, boolean>>("/hq/health"),
+  /** Settings › Auto: the main and fallback model (404 when Auto is off in the config). */
+  autoModels: () => call<{ primary: AutoModel | null; fallback: AutoModel | null }>("/hq/auto/models"),
+  setAutoModels: (primary: AutoModel, fallback: AutoModel | null) =>
+    call<{ primary: AutoModel | null; fallback: AutoModel | null }>("/hq/auto/models", { method: "POST", body: JSON.stringify({ primary, fallback }) }),
   copyIsGit: (backend: string, directory: string) =>
     call<{ git: boolean }>("/hq/copy/isgit", { method: "POST", body: JSON.stringify({ backend, directory }) }),
   copyStart: (backend: string, directory: string, body: Record<string, unknown>) =>

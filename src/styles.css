@@ -735,3 +735,6 @@ button.sb-label:hover { color: var(--text-2); }
   .modechip .persona-ic { display: inline-block; }
   .modechip { padding: 0 9px; gap: 4px; }
 }
+
+/* Settings › Auto model pickers */
+.auto-pick { width: 210px; max-width: 45%; flex: none; }

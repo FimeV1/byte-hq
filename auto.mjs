@@ -96,8 +96,9 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     ...(config.auto || {}),
   };
   const COMPACT_AT = A.compactAt;
-  const PRIMARY = A.primary?.label || "the main model";
-  const FALLBACK = A.fallback?.label || "the fallback model";
+  // let: Settings › Auto can change the models while HQ runs (setModels below).
+  let PRIMARY = A.primary?.label || "the main model";
+  let FALLBACK = A.fallback?.label || "the fallback model";
 
   // A machine answers 503 for a few seconds while it reloads a folder it hasn't used lately: retry.
   const call = async (b, method, p, body, tries = 4) => {
@@ -919,6 +920,20 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       return { ok: true };
     },
     /** What Auto would use right now (never starts anything). */
+    /** Settings › Auto: the models Auto uses now. */
+    models() {
+      const pick = (m) => (m ? { providerID: m.providerID, modelID: m.modelID, label: m.label || "", images: m.images } : null);
+      return { primary: pick(A.primary), fallback: pick(A.fallback) };
+    },
+    /** Settings › Auto: switch models while running. A model's extras (start, busyCheck…) stay only if it's the same model. */
+    setModels(primary, fallback) {
+      const keep = (old, m) => (m && old && old.providerID === m.providerID && old.modelID === m.modelID ? { ...old, ...m } : m);
+      A.primary = keep(A.primary, primary);
+      A.fallback = keep(A.fallback, fallback);
+      PRIMARY = A.primary?.label || "the main model";
+      FALLBACK = A.fallback?.label || "the fallback model";
+      return { primary: A.primary, fallback: A.fallback };
+    },
     async status(backendId) {
       const b = backends.get(backendId);
       if (!b) throw new Error("unknown machine");
