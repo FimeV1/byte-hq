@@ -218,6 +218,8 @@ runs on; the plugin folder must be on that computer too), then restart the serve
 ```
 Its log is `~/.hq-app/hq-guard.log`. `node plugins/hq-guard/test.mjs` runs its tests.
 
+Standing instructions and two skills that help small models work well: [models/README.md](models/README.md).
+
 ### Updating
 `git pull && npm install && npm run build`, then restart HQ. Open apps show **A new version is ready · Reload**.
 After updating OpenCode, run `npm run selftest`: it checks every OpenCode feature HQ relies on and says what changed.
