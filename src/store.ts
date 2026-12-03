@@ -329,6 +329,9 @@ async function loadBackend(b: Backend, attempt = 0): Promise<void> {
       },
     }));
     syncActive(b.id, active);
+    // OpenCode 2.4 answers an empty model list for a second or so while it loads a folder: look once more before
+    // telling the user to add models (in the background, so the page doesn't wait).
+    if (!models.length && attempt === 0) setTimeout(() => void loadBackend(b, 1), 2500);
   } catch (e) {
     // A server's first request for a folder can fail while it loads that folder; try again a few times.
     // Not when HQ's server says the machine is off (502): retrying only held boot's 5 s wait open, so HQ stayed blank

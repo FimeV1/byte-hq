@@ -61,8 +61,8 @@ Models). Prefer to read it first? `curl -fsSLO https://raw.githubusercontent.com
 then `bash install.sh`.
 
 ### By hand
-You need [Node.js](https://nodejs.org) 22 or newer, git, and [OpenCode](https://opencode.ai) **2.x** (tested with 2.2.7
-and 2.3.0).
+You need [Node.js](https://nodejs.org) 22 or newer, git, and [OpenCode](https://opencode.ai) **2.x** (tested with 2.2.7,
+2.3.0 and 2.4.4).
 
 1. **Install OpenCode 2** on the computer the models should work on (macOS or Linux):
    ```sh

@@ -142,7 +142,7 @@ async function testBackend(b) {
     return;
   }
   line(true, "server reachable", `OpenCode ${info.version} on ${info.hostname}`);
-  if (!["2.2.7", "2.3.0"].includes(info.version)) console.log(`  note  HQ was tested with OpenCode 2.2.7 and 2.3.0; this is ${info.version}. Failures below show what changed.`);
+  if (!["2.2.7", "2.3.0", "2.4.4"].includes(info.version)) console.log(`  note  HQ was tested with OpenCode 2.2.7, 2.3.0 and 2.4.4; this is ${info.version}. Failures below show what changed.`);
 
   await check(st, "API description lists every endpoint HQ uses", async () => {
     const spec = await api("GET", "/openapi.json");
@@ -151,7 +151,12 @@ async function testBackend(b) {
     return `${USED.length} endpoints`;
   });
   await check(st, "models", async () => {
-    const r = await api("GET", `/api/model?${loc(dir)}`);
+    let r = await api("GET", `/api/model?${loc(dir)}`);
+    // OpenCode 2.4 lists no models for a second or so while it loads a folder.
+    for (let i = 0; i < 5 && Array.isArray(r.data) && !r.data.length; i++) {
+      await new Promise((ok) => setTimeout(ok, 1000));
+      r = await api("GET", `/api/model?${loc(dir)}`);
+    }
     if (!Array.isArray(r.data) || !r.data.length) throw new Error("no models");
     const bad = r.data.find((m) => !m.id || !m.providerID || !m.limit);
     if (bad) throw new Error("model shape changed: " + JSON.stringify(bad).slice(0, 120));
