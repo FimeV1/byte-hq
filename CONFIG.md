@@ -133,6 +133,10 @@ HQ picks the model, reviews the work with a read-only reviewer, and sends fixes 
   own model afterwards. It never touches a running chat, waits while the summarising model is busy with another chat,
   and never starts the primary for it. `"idleCompact": true` turns it on with the defaults. Off by default because
   it runs a model in the background, which costs money on a paid API.
+- `goOn` (optional, default 2): local models often end a turn by announcing a step without taking it ("Let me run
+  the tests."), which looks finished. When a chat's last reply has no tool call and ends like that (without asking you
+  anything), HQ sends "Go on: do that now.", at most this many times per message from you. Applies to every chat on
+  the machine, Auto or not. `0` turns it off.
 - When a review runs out of room, it runs once more on the other Auto model if that one is available and has a bigger
   context window.
 - `"auto": false` turns Auto off.

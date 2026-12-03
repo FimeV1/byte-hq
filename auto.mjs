@@ -47,6 +47,22 @@ const MAX_FIX_ROUNDS = 2;
 // Known ways around guard-type code, added to reviews of changes that match (see the file itself).
 const CHECKLISTS = path.join(path.dirname(new URL(import.meta.url).pathname), "review-checklists.md");
 
+/**
+ * True when a model's final message announces a next step without doing it ("Let me reproduce the bug first.") and
+ * isn't handing over to the user. Local models often end a turn like this: the harness treats a reply with no tool
+ * call as finished, so the task just stops. Tests: dev/stalled_test.mjs.
+ */
+export function announcedNextStep(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  const last = t.split(/\n\s*\n/).filter((p) => p.trim()).pop().trim();      // last paragraph
+  if (last.includes("?")) return false;                                          // asking the user something
+  if (/\b(let me know|wait for (you|your)|if you('d| would) like|want me to|shall i|should i|would you like|when you're ready|up to you|your call)\b/i.test(last)) return false;
+  if (/\b(done|finished|complete[sd]?|all set|that's it|in place now|is now (live|working|fixed))\b[^.]*\.?\s*$/i.test(last)) return false;
+  const tail = last.split(/(?<=[.!])\s+/).slice(-2).join(" ");                   // last two sentences
+  return /\b(let me|let's|i'll|i will|i'm going to|i am going to|next,? i|now i|first,? i|going to|i need to|next step)\b/i.test(tail);
+}
+
 export function createAuto({ config, backends, log = console.log, notify = null, testCopy = null, projects = () => [] }) {
   const A = {
     // { providerID, modelID, label, health?: url, start?: shell command, busyCheck?: shell command,
@@ -60,6 +76,9 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     // Compact big Auto chats while they sit idle (off by default: it runs a model in the background, which costs money
     // on a paid API). { afterMin, minTokens, everyMin, model: { providerID, modelID } }; model defaults to the chat's own.
     idleCompact: false,
+    // A turn that ends by announcing a step it didn't take ("Let me run the tests.") gets "Go on: do that now.", at
+    // most this many times per message from the user; 0 = off.
+    goOn: 2,
     fakeState: null,
     ...(config.auto || {}),
   };
@@ -475,12 +494,40 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     return { files, request };
   }
 
+  // HQ's own nudges are user messages too: they're skipped when counting, so they can't reset the count.
+  const GO_ON_TEXT = "Go on: do that now.";
+  async function goOnIfStalled(b, sid, ses) {
+    const max = Number(A.goOn) || 0;
+    if (max <= 0) return false;
+    const msgs = (await call(b, "GET", `/session/${sid}/message?limit=60`)).data.reverse();
+    const lastIdle = [...msgs].reverse().find((m) => m.type === "idle");
+    if (lastIdle?.outcome !== "succeeded") return false;
+    const lastUser = [...msgs].reverse().find((m) => m.type === "user" && !String(m.text || "").startsWith(GO_ON_TEXT));
+    const lastAsst = [...msgs].reverse().find((m) => m.type === "assistant");
+    if (!lastUser || !lastAsst) return false;
+    const parts = lastAsst.content || [];
+    if (parts.some((p) => p.type === "tool")) return false;
+    const text = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n").trim();
+    if (!announcedNextStep(text)) return false;
+    const meta = ses.metadata || {};
+    const count = meta.hqGoOn?.for === lastUser.id ? Number(meta.hqGoOn.n || 0) : 0;
+    if (count >= max) return false;
+    await setMeta(b, sid, { hqGoOn: { for: lastUser.id, n: count + 1 } });
+    log(`auto ${sid}: turn ended announcing a step it didn't take ("${text.slice(-80).replace(/\s+/g, " ")}"): go on (${count + 1}/${max})`);
+    const say = GO_ON_TEXT + " (Your last message said what you'd do next, but the turn ended without doing it.)";
+    if (meta.hqAuto) await routeAndSend(b, sid, say, true);
+    else await call(b, "POST", `/session/${sid}/prompt`, { text: say });
+    return true;
+  }
   async function afterTurn(b, sid) {
     if (busy.has(sid)) return;
     busy.add(sid);
     try {
       const ses = (await call(b, "GET", `/session/${sid}`)).data;
       const meta = ses.metadata || {};
+      // Any chat (Auto or not): a turn that ended by announcing a step it didn't take gets "go on" instead of being
+      // treated as finished (and Auto's review waits, since the task isn't done).
+      if (!ses.parentID && !meta.hqCopy?.applied && !meta.hqCopy?.discarded && (await goOnIfStalled(b, sid, ses))) return;
       if (!meta.hqAuto || ses.parentID) return;
       // A copy that's already applied or discarded has no folder left: nothing to review or fix (2026-11-15: a review
       // still running at Apply saw its copy vanish, and Auto sent the model a fix round for a copy that no longer existed).
