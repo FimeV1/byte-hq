@@ -145,6 +145,16 @@ HQ picks the model, reviews the work with a read-only reviewer, and sends fixes 
   context window.
 - `"auto": false` turns Auto off.
 
+## Projects (`projects.json`)
+HQ keeps your projects next to the config. Most fields are set in the app (New Project, a project's menu). The
+optional checks for work on a copy are edited in the file:
+- `test`: the command **Test** runs in the copy (also set from the project's menu).
+- `bigChange` (default `{ "files": 6, "lines": 250 }`): **Apply** refuses a change bigger than this (docs not
+  counted) until it has been reviewed. Pressing Apply again within 15 minutes applies it anyway. Small changes apply
+  straight away.
+- `needsTest`: `{ "code": "<regex>", "tests": "<regex>", "say": "<hint>" }` on file paths. **Test** fails when a
+  change touches a file matching `code` but no file matching `tests`, so a fix there has to bring a check with it.
+
 ## Git
 No setting to file: **Settings › Git** reads live state. For each project it shows whether the folder is a git
 repository, the current branch, the remote URL (any login in it is stripped before display), whether a GitHub remote

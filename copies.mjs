@@ -239,6 +239,24 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
         ].join("\n\n");
         steps.push({ name: "Python names and imports (pyflakes)", exit: fresh.length ? 1 : 0, output: out });
       }
+      // A fix must leave a check behind (projects.json `needsTest`: {code, tests, say}, regexes on file paths).
+      // Without this, a rewrite whose tests didn't cover what it broke passed Test, and nothing asked for a check.
+      // A changed file matching `code` with no file matching `tests` fails here.
+      const nt = project?.needsTest;
+      if (nt?.code && nt?.tests) {
+        let codeRe = null, testRe = null;
+        try { codeRe = new RegExp(nt.code); testRe = new RegExp(nt.tests); } catch { log(`needsTest: bad pattern in project ${project.name}`); }
+        if (codeRe && testRe) {
+          const code = changed.filter((f) => codeRe.test(f));
+          const tests = changed.filter((f) => testRe.test(f));
+          if (code.length) steps.push({
+            name: "A check for the change",
+            exit: tests.length ? 0 : 1,
+            output: tests.length ? `Checks changed with it: ${tests.join(", ")}`
+              : `This changes ${code.join(", ")} but no test with it. ${nt.say || "Add a check that fails without the fix."}`,
+          });
+        }
+      }
       const test = project?.test;
       if (test) steps.push({ name: "Project tests", ...(await run(b, wt, test, 600_000, { raw: true })) });
       const ok = steps.every((s) => s.exit === 0);
@@ -284,6 +302,26 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
         throw new Error(`this change adds ${embedded.length === 1 ? "a git repository" : embedded.length + " git repositories"} inside the project ` +
           `(${embedded.slice(0, 5).join(", ")}${embedded.length > 5 ? ", …" : ""}), which would be committed as a broken link. ` +
           "Ask the chat to delete them or move them into a git-ignored folder, then apply again.");
+      }
+      // A big change needs a review first; small ones apply straight away, so the review's wait is only spent
+      // where it pays. Docs don't count. Pressing Apply again within 15 minutes applies anyway. Limits: projects.json
+      // `bigChange` {files, lines}, else 6 files / 250 changed lines.
+      const lim = { files: 6, lines: 250, ...(projects().find((p) => p.backend === backendId && p.directory === c.base)?.bigChange || {}) };
+      const counted = (await must(wt, "git diff --cached --numstat HEAD", "measuring the change")).split(/\r?\n/)
+        .map((l) => l.split("\t")).filter((x) => x.length >= 3 && !/\.(md|txt)$/i.test(x[2]));
+      const nLines = counted.reduce((n, x) => n + (Number(x[0]) || 0) + (Number(x[1]) || 0), 0);
+      if (counted.length > lim.files || nLines > lim.lines) {
+        let reviewed = false;
+        for (const k of kids) {
+          if (k.metadata?.hqReview && (await call(b, "GET", `/session/${k.id}/message?limit=20`)).data.some((m) => m.type === "assistant")) reviewed = true;
+        }
+        const ack = ses.metadata?.hqBigApplyAt;
+        if (!reviewed && !(ack && Date.now() - ack < 15 * 60_000)) {
+          await setMeta(b, sid, { hqBigApplyAt: Date.now() });
+          throw new Error(`this is a big change (${counted.length} files, ${nLines} lines changed) and it hasn't been reviewed. ` +
+            "Big changes are where regressions hide: run the review first, or split it into smaller copies. " +
+            "To apply it anyway, press Apply again within 15 minutes.");
+        }
       }
       const patch = `${c.base.replace(/[\\/]+$/, "")}${isWindows(c.base) ? "\\" : "/"}.git${isWindows(c.base) ? "\\" : "/"}hq-apply.patch`;
       await must(wt, `git diff --cached --binary HEAD --output ${q(patch)}`, "making the patch");
