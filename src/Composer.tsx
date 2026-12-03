@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, AudioLines, Check, Clapperboard, Pencil, UserRound, Cpu, FileText, GitBranch, ImagePlus, MessageSquare, Plus, Sparkles, Undo2, ShieldAlert, ShieldCheck, Square, TriangleAlert, Wrench, X, Mic, LoaderCircle, Globe } from "lucide-react";
 import {
-  allowAllOn, cancelQueued, checkGit, checkQuietly, chooseModel, currentModel, currentSession, draftCanCopy, currentPersona, isAuto, isPhone, setWebSearch, webSearchOn, isChatMode, makeMedia, openModal, remember, setChatMode, setPersona, openModels, redoTurns, setDraftCopy, replyPermission, setAuto, setState, sendPrompt, setAllowAll, setVoiceOpen, steerNow, stop, toast, useStore, type Chat,
+  allowAllOn, cancelQueued, checkGit, checkQuietly, chooseModel, currentModel, currentSession, draftCanCopy, currentPersona, isAuto, isPhone, setWebSearch, webSearchOn, isChatMode, makeMedia, openModal, remember, setChatMode, setPersona, openModels, redoTurns, setDraftCopy, replyPermission, setAuto, setState, sendPrompt, setAllowAll, setVoiceOpen, queueLater, steerNow, stop, toast, useStore, type Chat,
 } from "./store";
-import type { Attachment, Form, InboxItem, Model, PermissionRequest } from "./types";
+import type { Attachment, Form, InboxItem, Job, Model, PermissionRequest } from "./types";
+import { api } from "./api";
 import { formatTokens, turnUsage } from "./turns";
 import { FormCard } from "./FormCard";
 import { CopyBar } from "./CopyBar";
@@ -319,6 +320,38 @@ function PermissionCard({ req }: { req: PermissionRequest }) {
   );
 }
 
+/** Background jobs the model started (shell with background: true, background subagents). Polled while the chat
+ *  is open; when one finishes, OpenCode wakes the model with its result, which shows in the log as a job row. */
+function BackgroundJobs({ backend, sid }: { backend?: string; sid?: string }) {
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!backend || !sid) return setJobs([]);
+    let alive = true;
+    const tick = () => {
+      if (document.hidden) return;
+      api.jobs(backend, sid).then((j) => alive && setJobs(j.filter((x) => x.status === "running"))).catch(() => alive && setJobs([]));
+      setNow(Date.now());
+    };
+    tick();
+    const t = setInterval(tick, 4000);
+    return () => { alive = false; clearInterval(t); };
+  }, [backend, sid]);
+  if (!jobs.length) return null;
+  const ago = (t: number) => { const s = Math.max(0, Math.round((now - t) / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+  return (
+    <div className="stack">
+      {jobs.map((j) => (
+        <div key={j.id} className="queued">
+          <LoaderCircle size={15} className="spin" />
+          <span className="q-tag">Background</span>
+          <span className="q-text">{j.title || j.command || j.kind} · {ago(j.time.started)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function QueuedRow({ item, running }: { item: InboxItem; running: boolean }) {
   return (
     <div className="queued">
@@ -326,8 +359,10 @@ function QueuedRow({ item, running }: { item: InboxItem; running: boolean }) {
       <span className="q-text">{item.payload?.text || item.type}</span>
       {!running ? (
         <button type="button" className="btn primary" onClick={() => steerNow(item)}>Send now</button>
-      ) : item.delivery === "queue" && (
+      ) : item.delivery === "queue" ? (
         <button type="button" className="btn" onClick={() => steerNow(item)} title="Send as soon as the current step finishes, instead of after the whole turn">Steer</button>
+      ) : (
+        <button type="button" className="btn" onClick={() => queueLater(item)} title="Wait until the whole turn finishes instead of after the current step">Later</button>
       )}
       <button type="button" className="act" onClick={() => cancelQueued(item)} aria-label="Remove queued message" title="Remove"><X size={15} /></button>
     </div>
@@ -471,6 +506,7 @@ export function Composer() {
   return (
     <div className="dock">
       <div className="dock-in">
+        <BackgroundJobs backend={cur?.space.backend} sid={sid} />
         {(perms.length > 0 || inbox.length > 0 || forms.length > 0 || !!revert || !!copyChat) && (
           <div className="stack">
             <CopyBar />
@@ -525,6 +561,11 @@ export function Composer() {
               }
             }}
             onKeyDown={(e) => {
+              // ⌘+Enter (Ctrl+Enter on Windows/Linux) always sends.
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                return send();
+              }
               if (slash) {
                 const last = slash.length; // the "Edit saved prompts…" row
                 if (e.key === "ArrowDown") return e.preventDefault(), setSlashAt((i) => (i >= last ? 0 : i + 1));
@@ -536,7 +577,9 @@ export function Composer() {
                   return pickPrompt(slashAt === last ? "manage" : slash[slashAt]);
                 }
               }
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // On a normal keyboard a plain Enter sends and Shift+Enter makes a new line. A phone keyboard has no
+              // Shift, so there its Enter key makes a new line: send with the button.
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !isPhone()) {
                 e.preventDefault();
                 send();
               }

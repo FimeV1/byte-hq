@@ -1109,7 +1109,9 @@ export async function sendPrompt(text: string, attachments: Attachment[] = []) {
       set((s) => ({ autoNote: { ...s.autoNote, [sid!]: "Choosing a model… (if the main model has to start, this can take a few minutes)" } }));
       const r = await hq.autoSend(backend, sid, text, files);
       set((s) => ({ autoNote: { ...s.autoNote, [sid!]: `${r.label} · ${r.why}` } }));
-    } else await api.prompt(backend, sid, text, busy ? "queue" : undefined, files);
+    // Sent while the model is working: "steer" reaches it after the current step, not after the whole turn.
+    // "Later" on the queued row holds it for the end of the turn instead.
+    } else await api.prompt(backend, sid, text, busy ? "steer" : undefined, files);
   } catch (e) {
     if (sid) set((s) => ({ autoNote: { ...s.autoNote, [sid!]: "" } }));
     if (sid) {
@@ -1141,6 +1143,16 @@ export async function steerNow(item: InboxItem) {
     if (!state.active[item.sessionID]) await api.resume(b, item.sessionID);
   } catch (e) {
     fail("Could not send")(e);
+  }
+}
+/** Running: hold a steered message until the whole turn ends instead of after the current step. */
+export async function queueLater(item: InboxItem) {
+  const c = state.current;
+  if (!c) return;
+  try {
+    if (item.delivery !== "queue") await api.setDelivery(c.space.backend, item.sessionID, item.id, "queue");
+  } catch (e) {
+    fail("Could not change")(e);
   }
 }
 export function cancelQueued(item: InboxItem) {

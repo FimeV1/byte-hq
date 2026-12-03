@@ -1,4 +1,4 @@
-import type { Backend, ByteKeyInfo, Media, MediaItem, FileDiff, Form, GitCheckLogin, GitStatus, InboxItem, Machine, ModelCheck, ModelChecks, TestResult, Model, ModelRef, Msg, PermissionRequest, PermissionRule, Project, Session } from "./types";
+import type { Backend, ByteKeyInfo, Media, MediaItem, FileDiff, Form, GitCheckLogin, GitStatus, InboxItem, Job, Machine, ModelCheck, ModelChecks, TestResult, Model, ModelRef, Msg, PermissionRequest, PermissionRule, Project, Session } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -104,6 +104,9 @@ export const api = {
   /** Move a chat to another folder on the same machine (it carries on working there). */
   move: (b: string, id: string, directory: string) => call(oc(b, `session/${id}/move`), post({ directory })),
   setModel: (b: string, id: string, model: ModelRef) => call(oc(b, `session/${id}/model`), post({ model })),
+  /** Background jobs still running for a chat, including its subagents' (OpenCode's experimental job list). */
+  jobs: async (b: string, sessionID: string) =>
+    (await call<{ data: Job[] }>(oc(b, `experimental/job?sessionID=${encodeURIComponent(sessionID)}&descendants=true`))).data,
 
   /** Newest first from the server; returned oldest first. Follows the cursor so long chats load fully. */
   messages: async (b: string, id: string) => {

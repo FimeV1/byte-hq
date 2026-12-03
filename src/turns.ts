@@ -125,7 +125,8 @@ export type LogRow =
   | { kind: "tool"; key: string; part: Extract<Part, { type: "tool" }> }
   | { kind: "user"; key: string; text: string }
   | { kind: "shell"; key: string; command: string; output?: string; status: string }
-  | { kind: "note"; key: string; text: string };
+  | { kind: "note"; key: string; text: string }
+  | { kind: "job"; key: string; title: string; state: string; exit?: number; output?: string };
 
 export function viewTurn(turn: Turn, running: boolean): TurnView {
   const log: LogRow[] = [];
@@ -156,6 +157,12 @@ export function viewTurn(turn: Turn, running: boolean): TurnView {
     else if (m.type === "shell") log.push({ kind: "shell", key: m.id, command: m.command, output: m.output?.output, status: m.status });
     else if (m.type === "location-switched") log.push({ kind: "note", key: m.id, text: `Moved to ${m.location?.directory || "another folder"}` });
     else if (m.type === "compaction") log.push({ kind: "note", key: m.id, text: m.status === "running" ? "Compacting the conversation…" : "Conversation compacted" });
+    // A background job finished: OpenCode hands its result to the model as a synthetic message. These used
+    // to be dropped, so a job's output (and the reason the model woke up again) never showed in HQ.
+    else if (m.type === "synthetic" && m.metadata?.jobID) {
+      const output = (m.text || "").replace(/^<[a-z]+ [^>]*>\n?/, "").replace(/\n?<\/[a-z]+>\s*$/, "");
+      log.push({ kind: "job", key: m.id, title: m.description || m.metadata.jobID, state: m.metadata.state || "finished", exit: m.metadata.exit, output });
+    }
   }
   if (turn.idle?.error && !error) error = turn.idle.error.message;
   const first = turn.users[0] || turn.items[0];

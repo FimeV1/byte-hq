@@ -82,8 +82,13 @@ export type OtherMsg = {
   text?: string;
   model?: ModelRef;
   location?: { directory: string };
-  metadata?: { hqMedia?: Media } | null;
+  /** Synthetic messages: a background job's result carries its job id, state and exit code here. */
+  description?: string;
+  metadata?: { hqMedia?: Media; source?: string; jobID?: string; state?: string; exit?: number; truncated?: boolean } | null;
 };
+
+/** A background job (a shell command run with background: true, or a background subagent). */
+export type Job = { kind: string; id: string; sessionID: string; status: string; title?: string; command?: string; time: { started: number } };
 /** An image or video HQ made with the Byte API and put into a chat (a synthetic message; the model sees its text). */
 export type Media = { kind: "image" | "video"; file: string; prompt: string; providerID?: string };
 /** A saved image or video as the gallery lists it, with the chats it belongs to (none: its chats were deleted, or unknown). */

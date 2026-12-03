@@ -136,6 +136,12 @@ function LogView({ rows }: { rows: LogRow[] }) {
             </div>
           );
           case "note": return <div key={r.key} className="log-note">{r.text}</div>;
+          case "job": return (
+            <div key={r.key} className="tool">
+              <div className="tool-head"><Terminal size={14} /><span className="label">Background job {r.state === "completed" ? "finished" : r.state}{r.exit !== undefined && r.exit !== 0 ? ` (exit ${r.exit})` : ""}: <code>{r.title}</code></span></div>
+              {r.output && <div className="tool-body">{r.output.slice(0, 6000)}</div>}
+            </div>
+          );
         }
       })}
     </div>
