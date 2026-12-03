@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (not released yet)
+- **Desktop app** for macOS, Windows and Linux (`desktop/`): download, open, chat. It bundles OpenCode 2.4.4 (pinned
+  with checksums) and HQ's server, runs both on `127.0.0.1` with random passwords, signs its window in by itself, and
+  turns on the model guard, instructions and skills. Closing the window keeps HQ in the tray/menu bar; Start at login,
+  update notices and crash recovery are in its menu. Installers are built by `.github/workflows/desktop.yml`; they
+  aren't signed with a paid certificate yet (desktop/README.md says how to open them).
+- **Settings › Auto**: pick Auto's main and fallback model in the app (saved to the config, used from the next message).
+  With none picked, Auto uses the machine's default model instead of refusing.
+- Works with **OpenCode 2.4.4** (it lists no models for a second after starting; HQ and selftest wait for it).
+- Settings shows where HQ's config file really is.
+
 ## 0.4.0
 - **Live updates that don't get stuck.** HQ pings open event streams every 15 s and the page reopens a stream that goes
   quiet, so a connection that died silently (common on phones back from the background) no longer leaves a chat on an

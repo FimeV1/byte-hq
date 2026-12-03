@@ -15,3 +15,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Unit tests (plugin, Auto's text checks)
+        run: node plugins/hq-guard/test.mjs && node dev/stalled_test.mjs && node dev/title_test.mjs
+        env:
+          HQ_GUARD_LOG: /dev/null
+      - name: Desktop app syntax
+        run: for f in desktop/main.mjs desktop/scripts/*.mjs; do node --check "$f"; done

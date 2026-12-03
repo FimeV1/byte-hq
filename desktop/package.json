@@ -1,0 +1,76 @@
+{
+  "name": "hq-desktop",
+  "productName": "HQ",
+  "version": "0.4.0",
+  "description": "HQ as a desktop app: OpenCode and HQ's server in one window, no terminal needed.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "fetch-opencode": "node scripts/fetch-opencode.mjs",
+    "stage": "node scripts/stage.mjs",
+    "start": "node scripts/fetch-opencode.mjs && node scripts/stage.mjs && electron .",
+    "dist": "node scripts/fetch-opencode.mjs && node scripts/stage.mjs && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.byte-hq",
+    "productName": "HQ",
+    "copyright": "MIT licence. Includes OpenCode (MIT).",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.mjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/hq",
+        "to": "hq"
+      },
+      {
+        "from": "build/opencode/${os}-${arch}",
+        "to": "opencode"
+      }
+    ],
+    "icon": "../public/icon-512.png",
+    "artifactName": "HQ-${version}-${os}-${arch}.${ext}",
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "HQ uses the microphone for dictation and voice mode."
+      },
+      "hardenedRuntime": false
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "maintainer": "HQ"
+    }
+  },
+  "author": "FimeV1",
+  "homepage": "https://github.com/FimeV1/byte-hq"
+}

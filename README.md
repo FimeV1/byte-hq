@@ -40,7 +40,13 @@ Run one OpenCode server on each computer you want to work on, and HQ puts them a
 - **Extras:** saved prompts (type **/**), voice conversation, a shared browser the agent and you both drive, search
   across all chats, and a list of your important links and logins.
 
-## Get started (about 5 minutes)
+## Get started
+
+**The easy way: the desktop app** for macOS, Windows and Linux. Download it from the
+[latest release](https://github.com/FimeV1/byte-hq/releases/latest), open it, and start chatting: it includes
+everything (OpenCode too) and needs no terminal. See [desktop/README.md](desktop/README.md).
+
+**As a server** (to reach HQ from your phone, or run it on another machine), about 5 minutes:
 You need [Node.js](https://nodejs.org) 22 or newer and git. Then one command does the rest.
 
 **macOS or Linux** (Terminal):
