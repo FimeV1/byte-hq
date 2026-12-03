@@ -48,6 +48,17 @@ const MAX_FIX_ROUNDS = 2;
 const CHECKLISTS = path.join(path.dirname(new URL(import.meta.url).pathname), "review-checklists.md");
 
 /**
+ * OpenCode names a chat once, from its first message, so a "hi" to test a model leaves it called "Greeting".
+ * The sidebar tidy (auto.tidy) archives such chats when nothing real happened in them.
+ */
+export const GENERIC_TITLE = /^(|.*\bgreetings?\b.*|hi|hey|hello|new (chat|session).*|untitled|test(ing)?|casual (chat|conversation)|small talk|check[- ]?in)$/i;
+const TEST_OPENER = /^\s*(hi|hey|hiya|hello|yo|sup|howdy|test(ing)?|ping|you there|are you there|good (morning|afternoon|evening)|continue|go on|carry on|keep going|ok(ay)?|yes|yep|thanks|thank you)[\s!.?,:)]*$/i;
+/** The first message that says what the chat is about: skips "hi"/"test"/"ok" fillers and HQ's own nudges. */
+export function titleSource(userTexts) {
+  return userTexts.map((t) => String(t || "").trim()).find((t) => t && !TEST_OPENER.test(t) && !t.startsWith("Go on: do that now.")) || "";
+}
+
+/**
  * True when a model's final message announces a next step without doing it ("Let me reproduce the bug first.") and
  * isn't handing over to the user. Local models often end a turn like this: the harness treats a reply with no tool
  * call as finished, so the task just stops. Tests: dev/stalled_test.mjs.
@@ -79,6 +90,8 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     // A turn that ends by announcing a step it didn't take ("Let me run the tests.") gets "Go on: do that now.", at
     // most this many times per message from the user; 0 = off.
     goOn: 2,
+    // Archive (never delete) chats that are only a test greeting, or whose copy was applied/discarded over a day ago.
+    tidy: true,
     fakeState: null,
     ...(config.auto || {}),
   };
@@ -789,6 +802,40 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       idleRunning = false;
     }
   }
+  // ---- sidebar tidy (auto.tidy) ----------------------------------------------------------------------
+  // Every 15 min on every machine, ARCHIVE (never delete; the sidebar's Archived section restores them) root chats that
+  // aren't pinned or running and are: only a test greeting ("hi") with no model work, idle over an hour; or a copy chat
+  // whose copy was applied or discarded over a day ago (its folder is gone, the chat is history).
+  async function tidyPass() {
+    for (const b of backends.values()) {
+      const list = await call1(b, "GET", "/session?limit=300").then((r) => r.data || []).catch(() => []);
+      const running = await call1(b, "GET", "/session/active").then((r) => r.data || {}).catch(() => ({}));
+      for (const s of list) {
+        if (s.parentID || s.time?.archived || running[s.id] || s.metadata?.hqPinned) continue;
+        const idle = Date.now() - (s.time?.updated || s.time?.created || Date.now());
+        const copy = s.metadata?.hqCopy;
+        let why = "";
+        if ((copy?.applied || copy?.discarded) && idle > 24 * 3600_000) why = `its copy was ${copy.applied ? "applied" : "discarded"} over a day ago`;
+        else if (GENERIC_TITLE.test(String(s.title || "").trim()) && idle > 3600_000) {
+          const msgs = (await call1(b, "GET", `/session/${s.id}/message?limit=60`)).data;
+          const users = msgs.filter((m) => m.type === "user").map((m) => m.text);
+          const replies = msgs.filter((m) => m.type === "assistant");
+          // Only a real test: nothing but greetings from the user AND no work by the model (a "Hi" + "Continue" chat
+          // can hold hours of work).
+          const worked = replies.length > 3 || replies.some((m) => (m.content || []).some((p) => p.type === "tool"));
+          if (users.length && !titleSource(users) && !worked) why = "only a test greeting, idle over an hour";
+        }
+        if (!why) continue;
+        await call1(b, "PATCH", `/session/${s.id}`, { archived: true });
+        log(`tidy ${b.id} ${s.id} "${s.title || ""}": archived (${why})`);
+      }
+    }
+  }
+  if (A.tidy) {
+    setTimeout(() => tidyPass().catch((e) => log(`tidy: ${e.message}`)), 60_000).unref?.();
+    setInterval(() => tidyPass().catch((e) => log(`tidy: ${e.message}`)), 15 * 60_000).unref?.();
+  }
+
   if (IDLE) setInterval(() => idleCompactPass().catch(() => {}), IDLE.everyMin * 60_000).unref?.();
 
   if (A.midTurnAt > 0) setInterval(() => midTurnPass().catch((e) => log(`mid-turn compaction: ${e.message}`)), 30_000).unref?.();

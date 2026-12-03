@@ -1,10 +1,11 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { ChevronDown, Ellipsis, FileDown, FlaskConical, Folder, FolderInput, FolderOpen, FolderOutput, KeyRound, Monitor, Pin, PinOff, Printer, Search, PanelLeft, Pencil, Plus, Settings, SquarePen, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Ellipsis, FileDown, FlaskConical, Folder, FolderInput, FolderOpen, FolderOutput, KeyRound, Monitor, Pin, PinOff, Printer, Search, PanelLeft, Pencil, Plus, Settings, SquarePen, Trash2, X } from "lucide-react";
 import {
-  chatsSpace, deleteSession, exportChat, moveSession, newChat, openLinked, pinSession, printChat, setChatFolder, setProjectTest, openModal, openSession, projectSpace, removeProject, renameProject, renameSession, toggleSidebar, useStore,
+  archiveSession, chatsSpace, deleteSession, exportChat, unarchiveSession, moveSession, newChat, openLinked, pinSession, printChat, setChatFolder, setProjectTest, openModal, openSession, projectSpace, removeProject, renameProject, renameSession, toggleSidebar, useStore,
 } from "./store";
 import type { Backend, Project, Session, Space } from "./types";
 import { spaceKey } from "./types";
+import { api } from "./api";
 import { Brand, Popover, RenameInput } from "./ui";
 
 type Hit = { backend: string; sid: string; dir?: string; title: string; snippet: string };
@@ -44,6 +45,7 @@ function SearchResults({ q, close }: { q: string; close: () => void }) {
 }
 
 const EMPTY: Session[] = [];
+const SHOW_NEWEST = 3;
 
 /** "Add to project" choices: projects on the same machine, or back to Chats. */
 function MoveItems({ session, space, close }: { session: Session; space: Space; close: () => void }) {
@@ -138,6 +140,9 @@ const SessionRow = memo(function SessionRow({ session, space, selected, running,
               <button type="button" className="pop-item" onClick={() => (close(), exportChat(space.backend, session.id))}><FileDown size={15} />Export as Markdown</button>
               <button type="button" className="pop-item" onClick={() => (close(), printChat(space.backend, session.id))}><Printer size={15} />Print or save as PDF</button>
               <div className="pop-sep" />
+              <button type="button" className="pop-item" onClick={() => (close(), archiveSession(space.backend, session.id))}>
+                <Archive size={15} /><span className="grow">Archive<small>Kept in Archived at the bottom</small></span>
+              </button>
               <button type="button" className="pop-item danger" onClick={() => (close(), deleteSession(space.backend, session.id))}><Trash2 size={15} />Delete chat</button>
             </div>
           )}
@@ -154,6 +159,7 @@ function SessionList({ space, child, deep }: { space: Space; child?: boolean; de
   const active = useStore((s) => s.active);
   const folderOf = (x: Session) => (x.metadata?.hqPinned ? "" : (x.metadata?.hqFolder as string | undefined) || "");
   const folders = [...new Set(sessions.map(folderOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const [more, toggleMore] = useFolderOpen(`more.${spaceKey(space)}`, false);
   const row = (x: Session, inFolder = false) => (
     <SessionRow key={x.id} session={x} space={space} selected={x.id === currentId} running={!!active[x.id]} child={child && !inFolder} deep={deep || inFolder} folders={folders} />
   );
@@ -165,7 +171,23 @@ function SessionList({ space, child, deep }: { space: Space; child?: boolean; de
           {sessions.filter((x) => folderOf(x) === f).map((x) => row(x, true))}
         </ChatFolder>
       ))}
-      {sessions.filter((x) => !x.metadata?.hqPinned && !folderOf(x)).map((x) => row(x))}
+      {(() => {
+        // A long list buries the sidebar: newest 3 per list, the rest behind "Show N more". The chat
+        // that's open and any chat that's working always show.
+        const loose = sessions.filter((x) => !x.metadata?.hqPinned && !folderOf(x));
+        const shown = more ? loose : loose.filter((x, i) => i < SHOW_NEWEST || x.id === currentId || active[x.id]);
+        const hidden = loose.length - shown.length;
+        return (
+          <>
+            {shown.map((x) => row(x))}
+            {(hidden > 0 || (more && loose.length > SHOW_NEWEST)) && (
+              <button type="button" className={"sb-item sb-more-chats" + (deep ? " deep" : child ? " child" : "")} onClick={toggleMore}>
+                <span className="grow">{more ? "Show fewer" : `Show ${hidden} more`}</span>
+              </button>
+            )}
+          </>
+        );
+      })()}
     </>
   );
 }
@@ -186,9 +208,12 @@ function ChatFolder({ name, space, child, count, hasCurrent, children }: { name:
 }
 
 /** Open/closed state of a sidebar folder, remembered on this device. */
-function useFolderOpen(key: string): [boolean, () => void] {
+function useFolderOpen(key: string, dflt = true): [boolean, () => void] {
   const read = () => {
-    try { return localStorage.getItem("hq.folder." + key) !== "0"; } catch { return true; }
+    try {
+      const v = localStorage.getItem("hq.folder." + key);
+      return v === null ? dflt : v !== "0";
+    } catch { return dflt; }
   };
   const [open, setOpen] = useState(read);
   const toggle = () => setOpen((o) => {
@@ -203,6 +228,9 @@ function DeviceFolder({ backend, label, selected, projects }: { backend: Backend
   const space = chatsSpace(backend);
   const [open, toggle] = useFolderOpen("device." + backend.id);
   const count = useStore((s) => [space, ...projects.map(projectSpace)].reduce((n, sp) => n + (s.sessions[spaceKey(sp)] || EMPTY).length, 0));
+  // An empty machine is just a heading. Hidden until it has a chat or a project; New Chat in the
+  // header and New Project still reach it.
+  if (count === 0 && !projects.length && !selected) return null;
   return (
     <div>
       <button type="button" className={"sb-item sb-folder" + (open ? "" : " shut")} onClick={toggle} aria-expanded={open}>
@@ -292,6 +320,40 @@ function ProjectBlock({ project, backendLabel, nested }: { project: Project; bac
   );
 }
 
+/** Archived chats from every machine, fetched when opened. Click one to read it; Restore puts it back. */
+function ArchivedSection() {
+  const backends = useStore((s) => s.backends);
+  const [open, toggle] = useFolderOpen("archived", false);
+  const [rows, setRows] = useState<{ backend: string; s: Session }[] | null>(null);
+  const load = () =>
+    Promise.all(backends.map((b) => api.archivedSessions(b.id).then((l) => l.filter((s) => !s.parentID).map((s) => ({ backend: b.id, s }))).catch(() => [])))
+      .then((all) => setRows(all.flat().sort((a, b) => (b.s.time.updated || b.s.time.created) - (a.s.time.updated || a.s.time.created))));
+  useEffect(() => void (open && load()), [open, backends.length]);
+  return (
+    <>
+      <button type="button" className={"sb-item sb-folder" + (open ? "" : " shut")} onClick={toggle} aria-expanded={open}>
+        <ChevronDown size={14} className="sb-chev" />
+        <Archive size={16} />
+        <span className="grow">Archived</span>
+        {open && rows && <span className="sb-count">{rows.length}</span>}
+      </button>
+      {open && !rows && <div className="sb-empty">Loading…</div>}
+      {open && rows && !rows.length && <div className="sb-empty">Nothing archived.</div>}
+      {open && rows?.map(({ backend, s }) => (
+        <div key={backend + s.id} className="sb-item chat child" role="button" tabIndex={0} title={s.title}
+             onClick={() => openLinked({ backend, sid: s.id, dir: s.location.directory })}
+             onKeyDown={(e) => e.key === "Enter" && openLinked({ backend, sid: s.id, dir: s.location.directory })}>
+          <span className="grow">{s.title || "New Chat"}{backends.length > 1 && <small className="sb-sub">{backends.find((b) => b.id === backend)?.label || backend}</small>}</span>
+          <button type="button" className="sb-more" aria-label="Restore chat" title="Restore"
+                  onClick={(e) => (e.stopPropagation(), unarchiveSession(backend, s.id).then(load))}>
+            <ArchiveRestore size={15} />
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function Sidebar() {
   const open = useStore((s) => s.ui.sidebar);
   const appName = useStore((s) => s.appName);
@@ -345,6 +407,7 @@ export function Sidebar() {
             ))}
           </>
         )}
+        <ArchivedSection />
       </div>
       )}
       <div className="sb-bottom">

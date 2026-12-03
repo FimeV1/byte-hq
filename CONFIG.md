@@ -137,6 +137,10 @@ HQ picks the model, reviews the work with a read-only reviewer, and sends fixes 
   the tests."), which looks finished. When a chat's last reply has no tool call and ends like that (without asking you
   anything), HQ sends "Go on: do that now.", at most this many times per message from you. Applies to every chat on
   the machine, Auto or not. `0` turns it off.
+- `tidy` (optional, default on): every 15 minutes, archive chats that are only a test greeting ("hi", "test") with no
+  work done, idle over an hour, and copy chats whose copy was applied or discarded over a day ago. Pinned and
+  running chats are never touched, and nothing is deleted: the sidebar's **Archived** section lists them, with Restore.
+  `false` turns it off.
 - When a review runs out of room, it runs once more on the other Auto model if that one is available and has a bigger
   context window.
 - `"auto": false` turns Auto off.

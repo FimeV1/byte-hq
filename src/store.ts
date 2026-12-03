@@ -1606,6 +1606,22 @@ export async function setSessionMeta(backend: string, sid: string, patch: Record
   await api.updateSession(backend, sid, { metadata: meta });
   patchSession(sid, { metadata: meta });
 }
+/** Archive a chat: it leaves the sidebar and lives in the Archived section until restored. Nothing is deleted. */
+export function archiveSession(backend: string, id: string) {
+  dropSession(id);
+  api.archiveSession(backend, id, true).catch(fail("Could not archive"));
+}
+/** Bring an archived chat back into its folder's list. */
+export async function unarchiveSession(backend: string, id: string) {
+  try {
+    await api.archiveSession(backend, id, false);
+  } catch (e) {
+    return fail("Could not restore")(e);
+  }
+  const b = state.backends.find((x) => x.id === backend);
+  if (!b) return;
+  await Promise.all([chatsSpace(b), ...state.projects.filter((p) => p.backend === backend).map(projectSpace)].map((sp) => loadSpace(sp)));
+}
 export const pinSession = (backend: string, sid: string, on: boolean) => setSessionMeta(backend, sid, { hqPinned: on ? true : null }).catch(fail("Could not pin"));
 export const setChatFolder = (backend: string, sid: string, folder: string | null) =>
   setSessionMeta(backend, sid, { hqFolder: folder?.trim() || null }).catch(fail("Could not move"));

@@ -85,6 +85,11 @@ export const api = {
 
   /** Every chat on that machine, any folder (used to find copy chats). */
   allSessions: async (b: string) => (await call<{ data: Session[] }>(oc(b, "session?limit=300"))).data,
+  /** Archived chats on that machine (any folder); the sidebar's Archived section lists them. */
+  archivedSessions: async (b: string) => (await call<{ data: Session[] }>(oc(b, "session?limit=200&archived=true"))).data,
+  /** Archive (true) or restore (false) a chat. Nothing is deleted. */
+  archiveSession: (b: string, id: string, archived: boolean) =>
+    call(oc(b, `session/${id}`), { method: "PATCH", body: JSON.stringify({ archived }) }),
   sessions: async (b: string, directory: string) =>
     (await call<{ data: Session[] }>(oc(b, `session?directory=${encodeURIComponent(directory)}&limit=50`))).data,
   children: async (b: string, parentID: string) =>
