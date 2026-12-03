@@ -227,7 +227,12 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       return { ref: { id: primary.id, providerID: primary.providerID }, role: "primary", label: PRIMARY, why: "it's available" };
     }
     const why = !primary ? `${PRIMARY} isn't set up on this machine` : s.busy ? `its machine is busy${s.reason ? ` (${s.reason})` : ""}` : s.reason || `${PRIMARY} isn't running`;
-    return fb(why) || (primary ? { ref: { id: primary.id, providerID: primary.providerID }, role: "primary", label: PRIMARY, why: "no fallback is set" } : null);
+    const got = fb(why) || (primary ? { ref: { id: primary.id, providerID: primary.providerID }, role: "primary", label: PRIMARY, why: "no fallback is set" } : null);
+    if (got || A.primary || A.fallback) return got;
+    // Auto with no models chosen yet (a fresh install): use the machine's default model until one is picked in
+    // Settings › Auto, rather than refusing every message.
+    const def = (await call(b, "GET", `/model/default?location[directory]=${encodeURIComponent(b.chatsDir || b.home || "/")}`).catch(() => null))?.data;
+    return def?.id ? { ref: { id: def.id, providerID: def.providerID }, role: "default", label: def.name || def.id, why: "no Auto models chosen yet (Settings › Auto)" } : null;
   }
 
   // ---- reviews --------------------------------------------------------------------------------

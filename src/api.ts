@@ -28,7 +28,7 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 const loc = (directory: string) => `location[directory]=${encodeURIComponent(directory)}`;
 
 export const hq = {
-  config: () => call<{ name: string; backends: Backend[]; browser?: boolean; voice?: { voice: string }; login?: boolean }>("/hq/config"),
+  config: () => call<{ name: string; backends: Backend[]; browser?: boolean; voice?: { voice: string }; login?: boolean; configFile?: string }>("/hq/config"),
   projects: () => call<Project[]>("/hq/projects"),
   prefs: () => call<Record<string, unknown>>("/hq/prefs"),
   health: () => call<Record<string, boolean>>("/hq/health"),

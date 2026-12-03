@@ -660,6 +660,8 @@ async function handle(req, res) {
       browser: !!browser,
       voice: { voice: VOICE.voice },
       login: !!config.auth,
+      // Shown in Settings › Where things are set (the desktop app keeps it in its own data folder).
+      configFile: CONFIG_PATH.startsWith(os.homedir()) ? "~" + CONFIG_PATH.slice(os.homedir().length) : CONFIG_PATH,
       build: buildId(),
     });
   }

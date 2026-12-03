@@ -36,6 +36,8 @@ export type State = {
   ready: boolean;
   fatal?: string;
   appName: string;
+  /** Where HQ's config file is, as the server reports it (for Settings). */
+  configFile: string;
   backends: Backend[];
   conn: Record<string, Conn>;
   projects: Project[];
@@ -121,6 +123,7 @@ const closeSidebarOnPhone = () => isPhone() && state.ui.sidebar && set((s) => ({
 let state: State = {
   ready: false,
   appName: "HQ",
+  configFile: "~/.config/hq-app/config.json",
   backends: [],
   conn: {},
   projects: [],
@@ -278,7 +281,7 @@ export async function boot() {
       memory: (saved("memory") as MemoryFact[] | null) ?? [],
       personas: (saved("personas") as Persona[] | null) ?? EXAMPLE_PERSONAS,
     });
-    set({ appName: cfg.name, hasBrowser: !!cfg.browser, voiceName: saved("voice") || cfg.voice?.voice || null, backends: cfg.backends, projects, conn: Object.fromEntries(cfg.backends.map((b) => [b.id, "connecting" as Conn])) });
+    set({ appName: cfg.name, configFile: cfg.configFile || "~/.config/hq-app/config.json", hasBrowser: !!cfg.browser, voiceName: saved("voice") || cfg.voice?.voice || null, backends: cfg.backends, projects, conn: Object.fromEntries(cfg.backends.map((b) => [b.id, "connecting" as Conn])) });
     cfg.backends.forEach((b) => connect(b));
     cfg.backends.forEach((b) => void loadChecks(b.id));
     // Each machine gets 5 s before HQ opens: a machine that's off (a desktop overnight) must never keep the whole app

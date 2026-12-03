@@ -541,6 +541,7 @@ export function GitDialog() {
 
 export function SettingsDialog() {
   const backends = useStore((s) => s.backends);
+  const configFile = useStore((s) => s.configFile);
   const conn = useStore((s) => s.conn);
   const models = useStore((s) => s.models);
   const [info, setInfo] = useState<Record<string, string>>({});
@@ -601,8 +602,8 @@ export function SettingsDialog() {
       </div>
       <div className="field-label">Where things are set</div>
       <div className="rows">
-        <div className="rowline"><div className="grow">Servers<small>Above (saved in ~/.config/hq-app/config.json on the machine that runs HQ)</small></div></div>
-        <div className="rowline"><div className="grow">HQ's login<small>~/.config/hq-app/config.json (or run npm run setup again)</small></div></div>
+        <div className="rowline"><div className="grow">Servers<small>Above (saved in {configFile} on the computer that runs HQ)</small></div></div>
+        <div className="rowline"><div className="grow">HQ's login<small>{configFile}</small></div></div>
         <div className="rowline"><div className="grow">Models<small>Models above (or each server's own OpenCode config)</small></div></div>
         <div className="rowline"><div className="grow">Tools and permission rules<small>Each server's own OpenCode config</small></div></div>
       </div>
