@@ -1,7 +1,7 @@
 {
   "name": "hq-desktop",
   "productName": "HQ",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "HQ as a desktop app: OpenCode and HQ's server in one window, no terminal needed.",
   "license": "MIT",
   "private": true,

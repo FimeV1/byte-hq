@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (not released yet)
+## 0.5.0
 - **Desktop app** for macOS, Windows and Linux (`desktop/`): download, open, chat. It bundles OpenCode 2.4.4 (pinned
   with checksums) and HQ's server, runs both on `127.0.0.1` with random passwords, signs its window in by itself, and
   turns on the model guard, instructions and skills. Closing the window keeps HQ in the tray/menu bar; Start at login,
