@@ -7,6 +7,10 @@ name: Desktop app
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Also attach the installers to this release (e.g. v0.5.0); empty = keep them as artifacts only"
+        required: false
   release:
     types: [published]
 
@@ -19,10 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-14, args: --mac --arm64 }
-          - { os: macos-13, args: --mac --x64 }
-          - { os: windows-latest, args: --win --x64 }
-          - { os: ubuntu-latest, args: --linux --x64 }
+          # Both Macs build on the Apple silicon runner (GitHub retired the macOS 13/14 images); the Intel build
+          # needs the Intel OpenCode, fetched first.
+          - { os: macos-latest, name: mac-arm64, args: --mac --arm64 }
+          - { os: macos-latest, name: mac-x64, args: --mac --x64, opencode: darwin-x64 }
+          - { os: windows-latest, name: win-x64, args: --win --x64 }
+          - { os: ubuntu-latest, name: linux-x64, args: --linux --x64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +40,10 @@ jobs:
       - name: Install the desktop build tools
         working-directory: desktop
         run: npm ci
+      - name: OpenCode for another architecture
+        if: matrix.opencode
+        working-directory: desktop
+        run: node scripts/fetch-opencode.mjs ${{ matrix.opencode }}
       - name: Build
         working-directory: desktop
         run: npm run dist -- ${{ matrix.args }}
@@ -41,7 +51,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
         with:
-          name: HQ-${{ matrix.os }}
+          name: HQ-${{ matrix.name }}
           path: |
             desktop/release/HQ-*.dmg
             desktop/release/HQ-*.zip
@@ -50,11 +60,11 @@ jobs:
             desktop/release/HQ-*.deb
           if-no-files-found: error
       - name: Attach to the release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
           files=(desktop/release/HQ-*.{dmg,zip,exe,AppImage,deb})
-          gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --clobber
+          gh release upload "${{ github.event.release.tag_name || inputs.tag }}" "${files[@]}" --clobber
