@@ -30,6 +30,7 @@ CONFIG.md every setting.
 | `src/dictation.ts` | The mic button: record, then the voice server's speech-to-text (or the browser's recognition) |
 | `src/pdf.ts` | PDFs attached in the message box become their text (pdf.js, loaded on first use) |
 | `src/Gallery.tsx` | Settings › Images and videos: every saved file, its chat, size, Delete (`media/index.json` via models.mjs) |
+| `plugins/hq-guard/` | OpenCode plugin (loaded by the OpenCode server, not HQ): spacing-tolerant edits, stop after repeated failed edits, nudge after many calls without a change, refuse questions the form can't answer. Tests: `node plugins/hq-guard/test.mjs` |
 | `dev/` | A fake OpenCode setup with a scripted model, for testing without real models (`/notools/v1` acts like a server without tool calls; "overflow", "badkey", "nocredit", "ratelimit" in a message return that error) |
 
 ## Checks (run all before saying you're done)

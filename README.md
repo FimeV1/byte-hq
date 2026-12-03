@@ -201,6 +201,23 @@ Create Basic Task**, trigger **When I log on**, action **Start a program**: prog
 you close the window. Logs: `%USERPROFILE%\hq-opencode.log` and `%USERPROFILE%\hq-app.log`.
 </details>
 
+### Keep models on track (optional, recommended for local models)
+`plugins/hq-guard` is an OpenCode plugin for the habits that waste the most time with local models:
+- An edit whose old text differs from the file only in spacing lands anyway: the file's real text is used and the new
+  text re-indented to match. Small models can't count spaces.
+- After 3 failed changes in a row to one file (or many re-reads of it), the model is stopped and asked to report to
+  you in 3 lines; it can change that file again once you reply.
+- After 20 tool calls without a file change, it's asked to make the change or say what it still needs to find out.
+- A question you couldn't fully answer on the question card (pick an option *and* type a value) is sent back to the
+  model with how to ask instead.
+
+To use it, add it to the OpenCode server's config (`~/.config/opencode/opencode.jsonc` on the computer the server
+runs on; the plugin folder must be on that computer too), then restart the server:
+```jsonc
+"plugins": ["/full/path/to/hq/plugins/hq-guard"]
+```
+Its log is `~/.hq-app/hq-guard.log`. `node plugins/hq-guard/test.mjs` runs its tests.
+
 ### Updating
 `git pull && npm install && npm run build`, then restart HQ. Open apps show **A new version is ready · Reload**.
 After updating OpenCode, run `npm run selftest`: it checks every OpenCode feature HQ relies on and says what changed.
