@@ -421,6 +421,16 @@ function relay(req, res, backend, rest) {
     if ((r.headers["content-type"] || "").includes("text/event-stream")) out["x-accel-buffering"] = "no";
     res.writeHead(r.statusCode || 502, out);
     r.pipe(res);
+    // OpenCode sends nothing on a quiet stream, so the page couldn't tell a quiet stream from a dead one. Ping every
+    // 15 s (src/store.ts reopens a stream that stops pinging). Only between whole events, never inside one.
+    if (out["x-accel-buffering"] === "no") {
+      let atBoundary = true;
+      r.on("data", (c) => { atBoundary = c.toString("latin1").endsWith("\n\n"); });
+      const ping = setInterval(() => {
+        if (atBoundary && !res.writableEnded) res.write('data: {"type":"hq.ping","data":{}}\n\n');
+      }, 15_000);
+      res.on("close", () => clearInterval(ping));
+    }
     // pipe() only ends the browser's side when the backend ENDS its reply. When the backend dies instead (restart,
     // crash), the reply is aborted, and the browser's event stream stayed open to nothing: the page went deaf (no
     // steps, no permission prompts) until reloaded. Close it so the page reconnects and catches up.

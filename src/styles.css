@@ -80,6 +80,9 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* iOS "text autosizing" enlarged some blocks of text on its own (the foldable's inner screen is laid out 867 px wide on a
+   466 px screen, which is when it kicks in; also after rotating/unfolding). Keep every font exactly the size we set. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* While typing on a phone, --vvh is the height above the keyboard (src/viewport.ts), so the composer rises
    above it and the header stays put. The body is fixed so iOS can't pan the whole page up instead. */
 #root { height: var(--vvh, 100dvh); }
@@ -88,6 +91,7 @@ body {
   -webkit-font-smoothing: antialiased; overflow: hidden;
   position: fixed; inset: 0; width: 100%; overscroll-behavior: none;
 }
+.vv-tall body { bottom: auto; height: var(--vvh); } /* src/viewport.ts: iOS small-viewport bug, use the large one */
 .kb-open .dock { padding-bottom: 6px; } /* no home-bar gap above the keyboard */
 /* iOS zooms the whole page in when a text field under 16px is focused, on any screen width (the foldable's
    inner screen is wider than the phone breakpoint, so it zoomed). */
@@ -549,6 +553,11 @@ button.sb-label:hover { color: var(--text-2); }
   .dock { padding: 0 10px calc(env(safe-area-inset-bottom) * 0.6); }
   .composer { min-height: 0; border-radius: 18px; }
   .composer textarea { font-size: 16px; padding-top: 10px; } /* 16px stops iOS zooming in */
+  /* The composer row has up to 8 controls; a label eats more width than a button, so on a
+     phone the copy and model chips go icon-only, which is what makes room to spread the rest out. */
+  .c-row { gap: 10px; }
+  .c-row .copychip span { display: none; }
+  .c-row .pop-wrap > .chip:not(.personachip) span { display: none; }
   .panel-back { display: inline-flex; }
   .panel-head .spacer + .icon-btn { display: none; } /* the Chat button replaces the panel icon */
   .under { height: 26px; padding-top: 4px; }

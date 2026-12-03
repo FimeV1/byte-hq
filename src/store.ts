@@ -327,16 +327,70 @@ async function loadBackend(b: Backend, attempt = 0): Promise<void> {
           return def ? { id: def.id, providerID: def.providerID } : undefined;
         })(),
       },
-      active: { ...s.active, ...Object.fromEntries(Object.keys(active).map((id) => [id, true])) },
     }));
-  } catch {
+    syncActive(b.id, active);
+  } catch (e) {
     // A server's first request for a folder can fail while it loads that folder; try again a few times.
+    // Not when HQ's server says the machine is off (502): retrying only held boot's 5 s wait open, so HQ stayed blank
+    // for 5 s whenever a machine was off. resync() reloads it when the machine's event stream comes back.
+    if (e instanceof ApiError && e.status === 502) return;
     if (attempt < 3) {
       await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       return loadBackend(b, attempt + 1);
     }
   }
 }
+
+// The server's list of running chats is the truth. Events alone were not enough: a turn that ended while the event
+// stream was down left its chat spinning forever, because a resync only ever ADDED running chats.
+// A chat whose send is still in flight (Auto can take minutes to start its primary model) is left alone.
+const sidBackend = new Map<string, string>();
+const sending = new Set<string>();
+function syncActive(backend: string, running: Record<string, unknown>) {
+  for (const id of Object.keys(running)) sidBackend.set(id, backend);
+  set((s) => {
+    const active = { ...s.active };
+    for (const [id, on] of Object.entries(active)) {
+      if (!on || id in running || sending.has(id)) continue;
+      const owner = sidBackend.get(id) ?? findSession(id)?.key.split("|")[0];
+      if (owner === backend) active[id] = false;
+    }
+    for (const id of Object.keys(running)) active[id] = true;
+    return { active };
+  });
+}
+/** How much the model has written in a chat (text, thinking, tool input, step count): grows whenever it does anything. */
+function outputLen(ms: Msg[]): number {
+  let n = 0;
+  for (const m of ms) if (m.type === "assistant") { n += 1; for (const p of m.content) n += partLen(p); }
+  return n;
+}
+// Also catch a missed end while the stream still looks open: a chat quiet for 60 s is checked against the server.
+window.setInterval(async () => {
+  const quiet = Object.entries(state.active).filter(([id, on]) => on && !sending.has(id) && Date.now() - (lastActivity.get(id) ?? 0) > 60_000);
+  const backends = new Set(quiet.map(([id]) => sidBackend.get(id)).filter((x): x is string => !!x));
+  for (const b of backends) {
+    try {
+      const running = await api.active(b);
+      const mine = quiet.filter(([id]) => sidBackend.get(id) === b).map(([id]) => id);
+      syncActive(b, running);
+      // Re-read every quiet chat, not only the ones that ended: a still-running one may have output the stream never
+      // delivered. If the re-read finds new output, the stream is missing events: reopen it.
+      for (const id of mine) {
+        if (!state.chat[id]?.loaded) continue;
+        const before = outputLen(state.chat[id].messages);
+        reloadChat(b, id).then(() => {
+          if (!(id in running) || outputLen(state.chat[id]?.messages || []) <= before) return;
+          lastActivity.set(id, Date.now());
+          const be = state.backends.find((x) => x.id === b);
+          if (be) restartStream(be);
+        });
+      }
+    } catch {
+      // Machine unreachable: keep showing what we last knew.
+    }
+  }
+}, 30_000);
 
 async function loadSpace(space: Space) {
   const key = spaceKey(space);
@@ -390,8 +444,33 @@ function reopen(b: Backend, delayMs: number) {
   if (cur) cur.retry = t;
 }
 
+// A stream can also die WITHOUT the browser noticing (phone asleep, Wi-Fi to mobile data, Mac asleep, a Tailscale
+// hiccup): it stays OPEN, nothing arrives, and HQ sat on an old view until reloaded. The HQ server
+// now sends {"type":"hq.ping"} every 15 s; a stream that has pinged before and then goes quiet for 40 s is reopened
+// (and resynced). Streams through an older server that never pings are left alone.
+const STREAM_QUIET_MS = 40_000;
+const lastHeard = new Map<string, number>(); // backend -> last message time, only once it has pinged
+function stale(b: Backend) {
+  const t = lastHeard.get(b.id);
+  return t !== undefined && Date.now() - t > STREAM_QUIET_MS;
+}
+function restartStream(b: Backend) {
+  const cur = streams.get(b.id);
+  if (cur?.retry) window.clearTimeout(cur.retry);
+  cur?.es.close();
+  lastHeard.delete(b.id);
+  set((s) => ({ conn: { ...s.conn, [b.id]: "down" } }));
+  connect(b, true);
+}
+window.setInterval(() => {
+  for (const { es, b } of streams.values()) if (es.readyState === EventSource.OPEN && stale(b)) restartStream(b);
+}, 5_000);
+
 function reopenClosed() {
-  for (const { es, b } of streams.values()) if (es.readyState !== EventSource.OPEN) reopen(b, 0);
+  for (const { es, b } of streams.values()) {
+    if (es.readyState !== EventSource.OPEN) reopen(b, 0);
+    else if (stale(b)) restartStream(b); // back from sleep: don't wait for the next 5 s check
+  }
 }
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && reopenClosed());
 window.addEventListener("pageshow", reopenClosed);
@@ -415,21 +494,33 @@ function connect(b: Backend, missed = false) {
     if (es.readyState === EventSource.CLOSED) reopen(b, Math.min(30_000, 2000 * 2 ** failures++));
   };
   es.onmessage = (m) => {
+    if (streams.get(b.id)?.es !== es) return es.close(); // replaced by restartStream
+    let ev: Ev;
     try {
-      queue.push({ backend: b.id, ev: JSON.parse(m.data) });
+      ev = JSON.parse(m.data);
     } catch {
       return;
     }
+    if (ev?.type === "hq.ping" || lastHeard.has(b.id)) lastHeard.set(b.id, Date.now());
+    if (ev?.type === "hq.ping") return;
+    queue.push({ backend: b.id, ev });
     // Apply a whole animation frame's worth of events in one update: a fast model sends many
     // small deltas, and one render per frame keeps typing and scrolling smooth.
+    // A timer as well, whichever fires first: if one animation frame never comes (iOS web app back from the
+    // background), `scheduled` stayed true and no event was ever applied again until a reload, while the pings
+    // kept the stream looking healthy (stuck on "thinking", "no output" while it was writing).
     if (!scheduled) {
       scheduled = true;
       requestAnimationFrame(flush);
+      flushTimer = window.setTimeout(flush, 250);
     }
   };
 }
 
+let flushTimer: number | undefined;
 function flush() {
+  window.clearTimeout(flushTimer);
+  if (!scheduled) return; // the other trigger already ran
   scheduled = false;
   const batch = queue.splice(0);
   const before = state;
@@ -465,14 +556,51 @@ function refetchSoon(backend: string, sid: string) {
   refetchTimers[sid] = window.setTimeout(() => reloadChat(backend, sid), 250);
 }
 
-function mapAssistant(sid: string, mid: string, fn: (m: AssistantMsg) => AssistantMsg) {
+function mapAssistant(backend: string, sid: string, mid: string, fn: (m: AssistantMsg) => AssistantMsg) {
+  let missing = false;
   setChat(sid, (c) => {
     const i = c.messages.findIndex((m) => m.id === mid);
-    if (i < 0 || c.messages[i].type !== "assistant") return c;
+    if (i < 0 || c.messages[i].type !== "assistant") {
+      missing = true;
+      return c;
+    }
     const messages = c.messages.slice();
     messages[i] = fn(messages[i] as AssistantMsg);
     return { ...c, messages };
   });
+  // A part event for a message the last reload didn't have yet: the transcript is out of date.
+  // (refetchSoon is debounced at 250 ms, so a burst of deltas costs one refetch.)
+  if (missing) refetchSoon(backend, sid);
+}
+/** The n-th part of one kind (text and reasoning parts are numbered separately, "ordinal"). Like mapAssistant,
+ * but also notices the PART is missing (a reload ran while it was streaming) and re-reads the transcript
+ * once; refetchSoon's 250 ms debounce would never fire while deltas keep coming. */
+const partRefetch: Record<string, number> = {};
+function mapPart(backend: string, sid: string, mid: string, kind: "text" | "reasoning", ordinal: number, fn: (m: AssistantMsg) => AssistantMsg) {
+  let missing = false;
+  setChat(sid, (c) => {
+    const i = c.messages.findIndex((m) => m.id === mid);
+    const m = i >= 0 ? c.messages[i] : undefined;
+    if (!m || m.type !== "assistant") {
+      missing = true;
+      return c;
+    }
+    let n = -1;
+    if (!m.content.some((p) => p.type === kind && ++n === ordinal)) {
+      missing = true;
+      return c;
+    }
+    const messages = c.messages.slice();
+    messages[i] = fn(m);
+    return { ...c, messages };
+  });
+  if (!missing) return;
+  const key = backend + ":" + sid;
+  if (partRefetch[key]) return;
+  partRefetch[key] = window.setTimeout(() => {
+    delete partRefetch[key];
+    reloadChat(backend, sid);
+  }, 1000);
 }
 /** The n-th part of one kind: the API numbers text and reasoning parts separately ("ordinal"). */
 function mapNth(content: Part[], kind: "text" | "reasoning", ordinal: number, fn: (p: any) => Part): Part[] {
@@ -487,14 +615,20 @@ const usesBrowser = (input: unknown) => /\bbrowser_[a-z_]+\s*\(/.test(typeof inp
 
 /** When each chat last showed any sign of life (streamed text, a tool, a status change): spots a stuck model. */
 const lastActivity = new Map<string, number>();
-export const lastActivityAt = (sid?: string | null) => (sid ? lastActivity.get(sid) : undefined);
+// Nothing seen yet since the page opened (a reload mid-turn) means "unknown", not "silent since the turn began":
+// that showed "no output for 21m" on a turn that was writing (2026-12-02). Count from when the page opened.
+const pageOpened = Date.now();
+export const lastActivityAt = (sid?: string | null) => (sid ? lastActivity.get(sid) ?? pageOpened : undefined);
 
 function applyEvent(backend: string, ev: Ev) {
   const d = ev.data || {};
   // Most events carry sessionID at the top; form events nest it in `form`.
   const sid: string | undefined = d.sessionID ?? d.form?.sessionID;
   const t = ev.type;
-  if (sid) lastActivity.set(sid, Date.now());
+  if (sid) {
+    lastActivity.set(sid, Date.now());
+    sidBackend.set(sid, backend);
+  }
 
   // ---- things that matter for every chat (sidebar state) ----
   if (t === "session.created") {
@@ -519,7 +653,9 @@ function applyEvent(backend: string, ev: Ev) {
   if (t === "session.execution.succeeded" || t === "session.execution.failed" || t === "session.execution.interrupted") {
     set({ active: { ...state.active, [sid!]: false } });
     api.session(backend, sid!).then((s) => !s.parentID && upsertSession(s, backend)).catch(() => {});
-    if (state.chat[sid!]?.loaded) reloadChat(backend, sid!);
+    // The turn just ended: mergeFetched lets the final stored text win (a long final token burst can
+    // still be on screen), instead of swapping the whole list for the older stored copy.
+    if (state.chat[sid!]?.loaded) reloadChat(backend, sid!, true);
     return;
   }
   if (t === "session.model.selected" || t === "session.forked" || t === "session.moved" || t.startsWith("session.revert.")) {
@@ -585,33 +721,33 @@ function applyEvent(backend: string, ev: Ev) {
             },
       );
     case "session.text.started":
-      return mapAssistant(sid, mid, (m) => ({ ...m, content: [...m.content, { type: "text", text: "" }] }));
+      return mapAssistant(backend, sid, mid, (m) => ({ ...m, content: [...m.content, { type: "text", text: "" }] }));
     case "session.reasoning.started":
-      return mapAssistant(sid, mid, (m) => ({ ...m, content: [...m.content, { type: "reasoning", text: "", time: { created: Date.now() } }] }));
+      return mapAssistant(backend, sid, mid, (m) => ({ ...m, content: [...m.content, { type: "reasoning", text: "", time: { created: Date.now() } }] }));
     case "session.text.delta":
-      return mapAssistant(sid, mid, (m) => ({ ...m, content: mapNth(m.content, "text", d.ordinal, (p) => ({ ...p, text: p.text + d.delta })) }));
+      return mapPart(backend, sid, mid, "text", d.ordinal, (m) => ({ ...m, content: mapNth(m.content, "text", d.ordinal, (p) => ({ ...p, text: p.text + d.delta })) }));
     case "session.reasoning.delta":
-      return mapAssistant(sid, mid, (m) => ({ ...m, content: mapNth(m.content, "reasoning", d.ordinal, (p) => ({ ...p, text: p.text + d.delta })) }));
+      return mapPart(backend, sid, mid, "reasoning", d.ordinal, (m) => ({ ...m, content: mapNth(m.content, "reasoning", d.ordinal, (p) => ({ ...p, text: p.text + d.delta })) }));
     case "session.text.ended":
-      return mapAssistant(sid, mid, (m) => ({ ...m, content: mapNth(m.content, "text", d.ordinal, (p) => ({ ...p, text: d.text })) }));
+      return mapPart(backend, sid, mid, "text", d.ordinal, (m) => ({ ...m, content: mapNth(m.content, "text", d.ordinal, (p) => ({ ...p, text: d.text })) }));
     case "session.reasoning.ended":
-      return mapAssistant(sid, mid, (m) => ({
+      return mapPart(backend, sid, mid, "reasoning", d.ordinal, (m) => ({
         ...m,
         content: mapNth(m.content, "reasoning", d.ordinal, (p) => ({ ...p, text: d.text, time: { ...(p.time || { created: Date.now() }), completed: Date.now() } })),
       }));
 
     case "session.tool.input.started":
-      return mapAssistant(sid, mid, (m) => ({
+      return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: [...m.content, { type: "tool", id: d.id, name: d.name, state: { status: "streaming", input: "" }, time: { created: Date.now() } }],
       }));
     case "session.tool.input.delta":
-      return mapAssistant(sid, mid, (m) => ({
+      return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: mapTool(m.content, d.id, (p) => (p.state.status === "streaming" ? { ...p, state: { status: "streaming", input: p.state.input + (d.delta || "") } } : p)),
       }));
     case "session.tool.input.ended":
-      return mapAssistant(sid, mid, (m) => ({
+      return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: mapTool(m.content, d.id, (p) => (p.state.status === "streaming" ? { ...p, state: { status: "streaming", input: d.text || "" } } : p)),
       }));
@@ -620,19 +756,19 @@ function applyEvent(backend: string, ev: Ev) {
       if (state.hasBrowser && state.current?.sessionId === sid && usesBrowser(d.input)) {
         set((s) => ({ browserActivity: s.browserActivity + 1, ui: { ...s.ui, panel: "browser" } }));
       }
-      return mapAssistant(sid, mid, (m) => ({
+      return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: mapTool(m.content, d.id, (p) => ({ ...p, state: { status: "running", input: d.input || {}, metadata: {} }, time: { ...p.time, ran: Date.now() } })),
       }));
     case "session.tool.progress":
-      return mapAssistant(sid, mid, (m) => ({
+      return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: mapTool(m.content, d.id, (p) =>
           p.state.status === "running" ? { ...p, state: { ...p.state, metadata: { ...p.state.metadata, ...d.metadata } } } : p,
         ),
       }));
     case "session.tool.success":
-      return mapAssistant(sid, mid, (m) => ({
+      return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: mapTool(m.content, d.id, (p) => ({
           ...p,
@@ -641,7 +777,7 @@ function applyEvent(backend: string, ev: Ev) {
         })),
       }));
     case "session.tool.failed":
-      return mapAssistant(sid, mid, (m) => ({
+      return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: mapTool(m.content, d.id, (p) => ({
           ...p,
@@ -653,11 +789,12 @@ function applyEvent(backend: string, ev: Ev) {
     case "session.step.ended":
     case "session.step.failed":
       // Swap the streamed copy for the stored one (final tokens, snapshot, error), then refresh
-      // the turn's file list if this step touched files.
+      // the turn's file list if this step touched files. If the message isn't on screen (a reload
+      // ran while this step was starting), add it instead of losing the whole step.
       api
         .message(backend, sid, mid)
         .then((msg) => {
-          setChat(sid, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === mid ? msg : m)) }));
+          setChat(sid, (c) => ({ ...c, messages: c.messages.some((m) => m.id === mid) ? c.messages.map((m) => (m.id === mid ? msg : m)) : [...c.messages, msg] }));
           if (msg.type === "assistant") refreshTurnDiff(backend, sid, mid);
         })
         .catch(() => {});
@@ -693,7 +830,32 @@ function finishedCopy(sid: string): boolean {
   const copy = findSession(sid)?.session.metadata?.hqCopy as { applied?: string; discarded?: boolean } | undefined;
   return !!(copy?.applied || copy?.discarded);
 }
-async function reloadChat(backend: string, sid: string) {
+
+// While a turn is running the list endpoint lags the event stream: a part can start (or keep growing)
+// after the fetch read the store. Wholesale-swapping the list in that case freezes in-progress parts
+// at an older snapshot (the thinking text stopped until a reload). Keep whichever part is longer,
+// and append parts the stream already showed that the fetch doesn't have.
+function partLen(p: Part): number {
+  if (p.type === "tool") return typeof p.state.input === "string" ? p.state.input.length : 0;
+  return p.text.length;
+}
+function mergeFetched(stored: Msg[], onScreen: Msg[]): Msg[] {
+  const old = new Map(onScreen.map((m) => [m.id, m]));
+  const storedIds = new Set(stored.map((m) => m.id));
+  const mapped = stored.map((m) => {
+    const o = old.get(m.id);
+    if (!o || m.type !== "assistant" || o.type !== "assistant") return m;
+    const content = m.content.map((p, i) => {
+      const op = o.content[i];
+      return op && op.type === p.type && partLen(op) > partLen(p) ? op : p;
+    });
+    return { ...m, content: [...content, ...o.content.slice(m.content.length)] };
+  });
+  // A step that started while the fetch was in flight isn't in the list yet: keep its streamed copy
+  // (the step.ended swap brings the stored one later).
+  return [...mapped, ...onScreen.filter((m) => m.type === "assistant" && !storedIds.has(m.id))];
+}
+async function reloadChat(backend: string, sid: string, mergeWhileActive = state.active[sid] === true) {
   try {
     const [messages, inbox, permissions, forms] = await Promise.all([
       // Only the messages decide whether the chat exists. A copy chat whose copy was applied or discarded has no folder
@@ -711,11 +873,15 @@ async function reloadChat(backend: string, sid: string) {
       // Keep the on-screen copy, and hide its inbox row (a pending copy only exists when the chat was idle,
       // so that item is about to be delivered, not queued behind other work).
       const same = (a?: string, b?: string) => !!a && !!b && (a === b || b.startsWith(a));
-      const pending = c.messages.filter(
-        (m): m is UserMsg => m.type === "user" && !!m.pending && !messages.some((x) => x.type === "user" && same(m.text, x.text)),
-      );
+      // A picture sent with no text can't be matched by text: it was kept forever, so the photo showed twice and
+      // rode along under every later message (2026-12-02). Match it to a stored picture message not yet on screen.
+      const onScreen = new Set(c.messages.map((m) => m.id));
+      const delivered = (m: UserMsg) => messages.some((x) => x.type === "user" &&
+        (same(m.text, x.text) || (!m.text && !!m.files?.length && !!x.files?.length && !onScreen.has(x.id))));
+      const pending = c.messages.filter((m): m is UserMsg => m.type === "user" && !!m.pending && !delivered(m));
       const shown = inbox.filter((i) => !pending.some((p) => same(p.text, i.payload?.text)));
-      return { ...c, loaded: true, error: undefined, messages: [...messages, ...pending], inbox: shown, permissions, forms };
+      const merged = mergeWhileActive ? mergeFetched(messages, c.messages) : messages;
+      return { ...c, loaded: true, error: undefined, messages: [...merged, ...pending], inbox: shown, permissions, forms };
     });
     loadDiffs(backend, sid);
     loadReviews(backend, sid);
@@ -925,6 +1091,9 @@ export async function sendPrompt(text: string, attachments: Attachment[] = []) {
     if (!sid) sid = await ensureSession();
     if (!sid) return;
     const busy = !!state.active[sid];
+    sending.add(sid);
+    sidBackend.set(sid, backend);
+    lastActivity.set(sid, Date.now());
     if (!busy) {
       // Show the message at once; the delivered event swaps in the stored copy.
       const pending: UserMsg = {
@@ -949,6 +1118,11 @@ export async function sendPrompt(text: string, attachments: Attachment[] = []) {
     }
     fail("Could not send")(e);
     throw e;
+  } finally {
+    if (sid) {
+      sending.delete(sid);
+      lastActivity.set(sid, Date.now());
+    }
   }
 }
 

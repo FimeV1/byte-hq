@@ -225,7 +225,10 @@ const TurnView = memo(
     const elapsed = v.startedAt ? (v.endedAt ?? now) - v.startedAt : 0;
     // Nothing at all from the model for 90 s: say so, so a stuck turn doesn't look like slow work.
     const openSid = useStore((s) => s.current?.sessionId);
-    const quietMs = running ? now - (lastActivityAt(openSid) ?? v.startedAt ?? now) : 0;
+    const quietMs = running ? now - (Math.max(lastActivityAt(openSid) ?? 0, v.startedAt ?? 0) || now) : 0;
+    // "No output" is only true when updates are reaching us: with the stream down it was HQ that was deaf, not the
+    // model. Say that instead.
+    const streamDown = useStore((s) => { const b = s.current?.space.backend; return !!b && s.conn[b] !== "open"; });
     const userText = turn.users.map((u) => u.text).join("\n\n");
     const hasWork = v.log.length > 0 || running;
     const streaming = running && !!v.lastAssistant && !v.lastAssistant.time.completed;
@@ -290,7 +293,8 @@ const TurnView = memo(
             <span className={running ? "shimmer" : undefined}>{running ? `Working for ${formatDuration(elapsed)}` : `Worked for ${formatDuration(elapsed)}`}</span>
             {usedName && <span className="worked-model">· {usedName}</span>}
             {running && <span className="worked-now">· {currentActivity(turn, v.lastAssistant)}</span>}
-            {quietMs > 90_000 && !toolRunning(turn, v.lastAssistant) && <span className="worked-quiet" title="No output from the model for a while: it may be stuck, still loading, or running a long command. Stop it if it doesn't recover.">· no output for {formatDuration(quietMs)}</span>}
+            {running && streamDown && <span className="worked-quiet" title="HQ lost its live connection to this machine and is reconnecting; the model may still be working.">· reconnecting…</span>}
+            {!streamDown && quietMs > 90_000 && !toolRunning(turn, v.lastAssistant) && <span className="worked-quiet" title="No output from the model for a while: it may be stuck, still loading, or running a long command. Stop it if it doesn't recover.">· no output for {formatDuration(quietMs)}</span>}
             <ChevronRight size={14} />
           </button>
         )}
@@ -436,8 +440,13 @@ export function Thread({ sessionId }: { sessionId: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  /** The row being read, and how far below its top the viewport sits: anchoring to it keeps the same
+   * row under the reader's eyes when something taller is added ABOVE the viewport (a file list or
+   * review card arrives mid-turn, a resync swaps the message list). */
+  const anchor = useRef<{ node: Element; off: number } | null>(null);
   useLayoutEffect(() => {
     stick.current = true;
+    anchor.current = null;
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [sessionId, chat?.loaded]);
@@ -445,7 +454,33 @@ export function Thread({ sessionId }: { sessionId: string }) {
     const el = scroller.current;
     const content = inner.current;
     if (!el || !content) return;
-    const onScroll = () => (stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60);
+    // The last row whose top is above the viewport's top (rows are the per-turn wrappers).
+    const updateAnchor = () => {
+      const top = el.scrollTop;
+      let node: Element | null = null;
+      let off = 0;
+      for (const row of Array.from(content.children)) {
+        const t = row.getBoundingClientRect().top - el.getBoundingClientRect().top + top;
+        if (t < top) {
+          node = row;
+          off = top - t;
+        } else break;
+      }
+      anchor.current = node ? { node, off } : null;
+    };
+    // Only the reader scrolling UP may stop the follow. A scroll event is delivered a frame after it happens; if new
+    // content (a reload, a card, a big chunk of text) landed in between, the old "is it within 60px of the end?" test
+    // saw a gap that the reader never made, stopped following, and pinned the view there: the reader was left behind and had
+    // to scroll down (2026-11-30). Growth never lowers scrollTop; the reader scrolling up always does.
+    let lastTop = el.scrollTop;
+    const onScroll = () => {
+      const top = el.scrollTop, movedUp = top < lastTop - 4; // 4 px: the 1 px repaint nudge below isn't the reader
+      lastTop = top;
+      const near = el.scrollHeight - top - el.clientHeight < 60;
+      stick.current = movedUp ? near : stick.current || near;
+      if (stick.current) anchor.current = null;
+      else updateAnchor();
+    };
     // When the content shrinks (a steps log or card closed), pull a view left past the new end back in, and work around
     // Safari leaving the uncovered area grey until the next scroll: move 1px and back, and repaint the scroll area for
     // one frame.
@@ -455,7 +490,16 @@ export function Thread({ sessionId }: { sessionId: string }) {
       lastH = h;
       const max = el.scrollHeight - el.clientHeight;
       if (stick.current) el.scrollTop = el.scrollHeight;
-      else if (el.scrollTop > max) el.scrollTop = max;
+      else {
+        if (anchor.current && !anchor.current.node.isConnected) anchor.current = null; // the row was removed (a revert)
+        if (anchor.current) {
+          // The same row must stay at the same spot: a card or earlier part growing above the viewport
+          // used to push the reading position down the thread (the reader had to scroll back down).
+          const t = anchor.current.node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+          const next = Math.min(t + anchor.current.off, max);
+          if (next !== el.scrollTop) el.scrollTop = next;
+        } else if (el.scrollTop > max) el.scrollTop = max;
+      }
       if (!shrank) return;
       const t = el.scrollTop;
       el.scrollTop = t > 0 ? t - 1 : t + 1;
