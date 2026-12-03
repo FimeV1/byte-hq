@@ -257,8 +257,8 @@ const TurnView = memo(
                 {!!u.files?.length && (
                   <div className="sent-files">
                     {u.files.map((f, i) =>
-                      f.mime?.startsWith("image/") && f.data ? (
-                        <img key={i} src={`data:${f.mime};base64,${f.data}`} alt={f.name || "image"} />
+                      f.mime?.startsWith("image/") && (f.data || f.src) ? (
+                        <img key={i} src={f.src || `data:${f.mime};base64,${f.data}`} alt={f.name || "image"} loading="lazy" />
                       ) : (
                         <span key={i} className="att"><FileText size={16} /><span>{f.name || "file"}</span></span>
                       ),

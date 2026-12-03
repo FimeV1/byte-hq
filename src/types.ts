@@ -68,7 +68,8 @@ export type AssistantMsg = {
   error?: StructuredError;
 };
 
-export type UserFile = { name?: string; mime?: string; data?: string };
+/** src: a big picture's link (server.mjs leaves its data out of message lists); omitted: how much data was left out. */
+export type UserFile = { name?: string; mime?: string; data?: string; src?: string; omitted?: number };
 export type UserMsg = { type: "user"; id: string; time: { created: number }; text: string; files?: UserFile[]; pending?: boolean };
 /** A file picked in the composer, sent inline as a data: URI. */
 export type Attachment = { id: string; name: string; mime: string; dataUrl: string; size: number };

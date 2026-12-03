@@ -18,6 +18,8 @@
 // Config: $HQ_CONFIG or ~/.config/hq-app/config.json. See CONFIG.md for the shape.
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
+import zlib from "node:zlib";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -404,12 +406,31 @@ async function readVault() {
   }
 }
 
+// A machine that didn't answer is remembered as off, and requests to it fail at once instead of each waiting 4 s
+// (one switched-off machine added ~5 s to every HQ start). A probe every 5 s notices when it's back.
+const down = new Map(); // backend id -> probe timer
+function markDown(backend, target) {
+  if (down.has(backend.id)) return;
+  stamp(`${backend.id} is not answering; failing its requests fast until it does`);
+  const t = setInterval(() => {
+    const s = net.connect({ host: target.hostname, port: Number(target.port) || (target.protocol === "https:" ? 443 : 80) });
+    s.setTimeout(2000, () => s.destroy());
+    s.once("connect", () => { s.destroy(); clearInterval(t); down.delete(backend.id); stamp(`${backend.id} is answering again`); });
+    s.once("error", () => s.destroy());
+  }, 5000);
+  t.unref();
+  down.set(backend.id, t);
+}
+
 function relay(req, res, backend, rest) {
   // Always the machine's own address: the path is appended, never resolved (so "https:other-host/…" stays a path).
   const base = new URL(backend.url);
   const target = new URL(base.origin + base.pathname.replace(/\/+$/, "") + "/" + rest.replace(/^\/+/, ""));
   if (target.origin !== base.origin) return json(res, 400, { message: "bad path" });
+  if (down.has(backend.id)) return json(res, 502, { _tag: "BackendUnreachable", message: `${backend.label || backend.id}: not answering (switched off or asleep?)` });
+  const slim = req.method === "GET" && MESSAGES_RE.exec(rest);
   const headers = { ...req.headers, host: target.host };
+  if (slim) delete headers["accept-encoding"]; // plain JSON back, so it can be slimmed here
   delete headers.authorization;
   delete headers.cookie;
   delete headers.origin; // same-origin to the backend, so its CORS check never applies
@@ -419,6 +440,17 @@ function relay(req, res, backend, rest) {
     const out = { ...r.headers };
     delete out["www-authenticate"]; // a backend 401 must not make the browser re-prompt for HQ's login
     if ((r.headers["content-type"] || "").includes("text/event-stream")) out["x-accel-buffering"] = "no";
+    if (slim && r.statusCode === 200 && (r.headers["content-type"] || "").includes("json")) {
+      const chunks = [];
+      r.on("data", (c) => chunks.push(c));
+      r.on("end", () => {
+        let buf = Buffer.concat(chunks);
+        try { buf = Buffer.from(JSON.stringify(slimMessages(JSON.parse(buf.toString("utf8")), backend.id, slim[1]))); } catch { /* not what we expected: pass it on untouched */ }
+        sendGz(req, res, 200, buf, { "Content-Type": r.headers["content-type"], "Cache-Control": "no-store" });
+      });
+      r.on("error", () => res.destroy());
+      return;
+    }
     res.writeHead(r.statusCode || 502, out);
     r.pipe(res);
     // OpenCode sends nothing on a quiet stream, so the page couldn't tell a quiet stream from a dead one. Ping every
@@ -442,7 +474,7 @@ function relay(req, res, backend, rest) {
   // Fail the CONNECT after 4 s instead; once connected, long replies and event streams are unaffected.
   up.on("socket", (s) => {
     if (!s.connecting) return;
-    const t = setTimeout(() => up.destroy(new Error("not answering (switched off or asleep?)")), 4000);
+    const t = setTimeout(() => { markDown(backend, target); up.destroy(new Error("not answering (switched off or asleep?)")); }, 4000);
     s.once("connect", () => clearTimeout(t));
     s.once("close", () => clearTimeout(t));
   });
@@ -475,6 +507,68 @@ const APP_CSP = [
   "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'",
 ].join("; ");
 
+// ---- lighter chat loads ------------------------------------------------------------------------
+// Opening a chat downloads its whole history, and pictures and videos are stored inside it as base64: one chat was
+// 19 MB (a 16 MB screen recording plus 2.4 MB of images the model read), 10-20 s to open on a phone.
+// The page never shows images a tool read or attached videos (only their names), so the message list it gets leaves
+// the data out; a picture the user attached is shown, so it gets a link and loads only when it's on screen
+// (/hq/attached). Nothing changes what the model sees: OpenCode keeps every byte, this is only the copy for the page.
+const SLIM_OVER = 32 << 10;
+const MESSAGES_RE = /^api\/session\/([^/?]+)\/message(?:\/([^/?]+))?(?:\?|$)/;
+function slimMessages(body, backendId, sid) {
+  const one = (m) => {
+    if (!m || typeof m !== "object") return;
+    (m.files || []).forEach((f, i) => {
+      if (typeof f?.data !== "string" || f.data.length < SLIM_OVER) return;
+      if ((f.mime || "").startsWith("image/")) f.src = `/hq/attached/${backendId}/${sid}/${m.id}/${i}`;
+      f.omitted = f.data.length;
+      delete f.data;
+    });
+    const walk = (v) => {
+      if (Array.isArray(v)) return v.forEach(walk);
+      if (!v || typeof v !== "object") return;
+      for (const [k, x] of Object.entries(v)) {
+        if (typeof x === "string" && x.length >= SLIM_OVER && x.startsWith("data:")) v[k] = "", v.omitted = x.length;
+        else if (x && typeof x === "object") walk(x);
+      }
+    };
+    walk(m.content);
+  };
+  if (Array.isArray(body?.data)) body.data.forEach(one);
+  else one(body?.data);
+  return body;
+}
+
+// One attached picture from a message, for the <img> the slimmed list points at. A sent message never changes.
+async function serveMedia(res, p) {
+  const [, , , id, sid, mid, idx] = p.split("/");
+  const backend = backends.get(id);
+  const ID = /^[\w-]+$/;
+  if (!backend || !ID.test(sid || "") || !ID.test(mid || "") || !/^\d+$/.test(idx || "")) return send(res, 404, "");
+  const headers = backend.user ? { authorization: "Basic " + Buffer.from(`${backend.user}:${backend.password}`).toString("base64") } : {};
+  try {
+    const r = await fetch(new URL(`api/session/${sid}/message/${mid}`, backend.url.endsWith("/") ? backend.url : backend.url + "/"), { headers, signal: AbortSignal.timeout(20_000) });
+    const f = r.ok ? (await r.json())?.data?.files?.[Number(idx)] : null;
+    if (!f?.data || !(f.mime || "").startsWith("image/")) return send(res, 404, "");
+    send(res, 200, Buffer.from(f.data, "base64"), { "Content-Type": f.mime, "Cache-Control": "private, max-age=31536000, immutable" });
+  } catch (e) {
+    send(res, 502, e.message);
+  }
+}
+
+// gzip for what HQ itself sends (the app's files, slimmed message lists). OpenCode already compresses its own replies.
+const gzipOk = (req) => /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+const gzCache = new Map();
+function sendGz(req, res, code, buf, headers, cacheKey) {
+  if (!gzipOk(req) || buf.length < 1024) return send(res, code, buf, headers);
+  let gz = cacheKey && gzCache.get(cacheKey);
+  if (!gz) {
+    gz = zlib.gzipSync(buf, { level: 6 });
+    if (cacheKey) gzCache.set(cacheKey, gz);
+  }
+  send(res, code, gz, { ...headers, "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+}
+
 function serveStatic(req, res, pathname) {
   let file;
   try {
@@ -488,7 +582,8 @@ function serveStatic(req, res, pathname) {
   const ext = path.extname(file);
   const cache = file.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache";
   const csp = ext === ".html" ? { "Content-Security-Policy": APP_CSP } : {};
-  send(res, 200, fs.readFileSync(file), { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": cache, ...csp });
+  const st = fs.statSync(file);
+  sendGz(req, res, 200, fs.readFileSync(file), { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": cache, ...csp }, `${file}:${st.mtimeMs}:${st.size}`);
 }
 
 /** A file with byte-range support: video players (Safari's above all) only play and seek with it. */
@@ -568,6 +663,7 @@ async function handle(req, res) {
       build: buildId(),
     });
   }
+  if (p.startsWith("/hq/attached/") && req.method === "GET") return serveMedia(res, p);
   if (p.startsWith("/hq/voice/")) return voiceRoute(req, res, p, url);
   if (p.startsWith("/hq/notes/")) return notesRoute(req, res, p);
   if (p === "/hq/health") return json(res, 200, await health());
