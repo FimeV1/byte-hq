@@ -7,7 +7,9 @@
   update notices and crash recovery are in its menu. Installers are built by `.github/workflows/desktop.yml`; they
   aren't signed with a paid certificate yet (desktop/README.md says how to open them).
 - **Settings › Auto**: pick Auto's main and fallback model in the app (saved to the config, used from the next message).
-  With none picked, Auto uses the machine's default model instead of refusing.
+  With none picked, Auto uses the machine's default model instead of refusing. It also picks the idle-compaction model
+  (off / the chat's own model / one model, saved to `auto.idleCompact`); an "i" beside it says the pick is never
+  started or interrupted for a summary, and a busy pick just waits for the next pass (about 10 min).
 - Works with **OpenCode 2.4.4** (it lists no models for a second after starting; HQ and selftest wait for it).
 - Settings shows where HQ's config file really is.
 

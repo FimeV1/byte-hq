@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUp, ChevronRight, CircleCheck, Copy, Folder, FolderOpen, KeyRound, Link, LoaderCircle, Monitor, Pencil, Plus, RefreshCw, Shield, SquarePen } from "lucide-react";
+import { ArrowUp, ChevronRight, CircleCheck, Copy, Folder, FolderOpen, Info, KeyRound, Link, LoaderCircle, Monitor, Pencil, Plus, RefreshCw, Shield, SquarePen } from "lucide-react";
 import { api, hq } from "./api";
 import { chatsSpace, createProject, newChat, openMachine, openModal, openModels, projectSpace, toast, useStore } from "./store";
 import type { AutoModel, Backend, GitCheckLogin, GitStatus, Machine, Project, Space } from "./types";
@@ -202,16 +202,22 @@ function NotificationsRow() {
 }
 
 /** Settings › Auto: which model does the work and which takes over when it's busy or down (config.auto). */
+// A small "i" that explains a setting on hover (the tooltip is the native title).
+function InfoDot({ text }: { text: string }) {
+  return <span className="info-dot" title={text}><Info size={13} /></span>;
+}
+
 function AutoSection() {
   const backends = useStore((s) => s.backends);
   const models = useStore((s) => s.models);
-  const [cur, setCur] = useState<{ primary: AutoModel | null; fallback: AutoModel | null } | null | "off">(null);
+  const [cur, setCur] = useState<{ primary: AutoModel | null; fallback: AutoModel | null; idleCompact: { model: AutoModel | null } | null } | null | "off">(null);
   const [main, setMain] = useState("");
   const [fb, setFb] = useState("");
+  const [idle, setIdle] = useState("");
   const [busy, setBusy] = useState(false);
   const key = (m: { providerID: string; modelID?: string; id?: string } | null) => (m ? `${m.providerID}/${m.modelID ?? m.id}` : "");
   useEffect(() => {
-    hq.autoModels().then((r) => (setCur(r), setMain(key(r.primary)), setFb(key(r.fallback)))).catch(() => setCur("off"));
+    hq.autoModels().then((r) => (setCur(r), setMain(key(r.primary)), setFb(key(r.fallback)), setIdle(r.idleCompact ? (r.idleCompact.model ? key(r.idleCompact.model) : "own") : ""))).catch(() => setCur("off"));
   }, []);
   if (cur === "off") return null;
   // Every model on every machine, once (Auto uses the same provider/model on whichever machine the chat is on).
@@ -226,13 +232,13 @@ function AutoSection() {
     const m = all.get(k);
     return m ? { providerID: m.providerID, modelID: m.id, label: m.name, ...(m.images ? {} : { images: false }) } : null;
   };
-  const changed = cur && (main !== key(cur.primary) || fb !== key(cur.fallback));
+  const changed = cur && (main !== key(cur.primary) || fb !== key(cur.fallback) || idle !== (cur.idleCompact ? (cur.idleCompact.model ? key(cur.idleCompact.model) : "own") : ""));
   const save = async () => {
     const p = toAuto(main);
     if (!p) return toast("Pick a main model first.", "info");
     setBusy(true);
     try {
-      const r = await hq.setAutoModels(p, toAuto(fb));
+      const r = await hq.setAutoModels(p, toAuto(fb), idle === "" ? null : idle === "own" ? "own" : toAuto(idle));
       setCur(r);
       toast("Auto will use these from the next message.", "ok");
     } catch (e) {
@@ -257,6 +263,14 @@ function AutoSection() {
           <div className="grow">Fallback<small>Used when the main model is busy or down.</small></div>
           <select className="input auto-pick" value={fb} onChange={(e) => setFb(e.target.value)} aria-label="Fallback model">
             <option value="">None</option>
+            {opts}
+          </select>
+        </div>
+        <div className="rowline">
+          <div className="grow">Idle compaction <InfoDot text="Big Auto chats that sit idle for over 30 minutes get compacted while they rest, so the next message starts small. The chosen model is never started or interrupted just for a summary, and if it is busy the chat waits for the next pass (about 10 min) — pick a quieter model if you would rather not wait." /><small>Compacts big chats that sit idle, so the next message starts small.</small></div>
+          <select className="input auto-pick" value={idle} onChange={(e) => setIdle(e.target.value)} aria-label="Idle compaction model">
+            <option value="">Off</option>
+            <option value="own">The chat's own model</option>
             {opts}
           </select>
         </div>

@@ -824,11 +824,20 @@ async function handle(req, res) {
         };
         const primary = one(body.primary, "main"), fallback = one(body.fallback, "fallback");
         if (!primary) throw new Error("Auto needs a main model");
-        const set = auto.setModels(primary, fallback);
+        // idleCompact: undefined = unchanged, null = off, "own" = the chat's own model, else a model (same shape as the others).
+        let idle;
+        if (body.idleCompact !== undefined)
+          idle = body.idleCompact === null ? null : body.idleCompact === "own" ? "own" : one(body.idleCompact, "idle-compact");
+        const set = auto.setModels(primary, fallback, idle);
         machines.writeConfig((raw) => {
           raw.auto = { ...(raw.auto && typeof raw.auto === "object" ? raw.auto : {}), primary: set.primary };
           if (set.fallback) raw.auto.fallback = set.fallback;
           else delete raw.auto.fallback;
+          if (idle !== undefined) {
+            if (idle === null) delete raw.auto.idleCompact;
+            else if (idle === "own") raw.auto.idleCompact = true;
+            else raw.auto.idleCompact = { model: idle };
+          }
         });
         stamp(`auto: main model ${primary.label}${fallback ? `, fallback ${fallback.label}` : ""} (Settings)`);
         return json(res, 200, auto.models());

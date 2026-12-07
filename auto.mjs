@@ -86,6 +86,8 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     midTurnAt: 0, // tokens partway through a turn that make Auto pause, compact and carry on; 0 = off (OpenCode's own compaction)
     // Compact big Auto chats while they sit idle (off by default: it runs a model in the background, which costs money
     // on a paid API). { afterMin, minTokens, everyMin, model: { providerID, modelID } }; model defaults to the chat's own.
+    // If that model is busy, the chat is skipped and retried on the next pass (everyMin later). If it IS the Auto
+    // primary, the primary is never started or interrupted for a summary — pick a quieter model, or accept the delay.
     idleCompact: false,
     // A turn that ends by announcing a step it didn't take ("Let me run the tests.") gets "Go on: do that now.", at
     // most this many times per message from the user; 0 = off.
@@ -752,13 +754,15 @@ export function createAuto({ config, backends, log = console.log, notify = null,
   // set (any model on that machine, e.g. a cheap or always-loaded one), else by the chat's own model. Never a running
   // chat; never while the summarising model is busy with another chat; never starts the primary for it (it must be up
   // and not busy); one chat per pass; each idle stretch is tried once.
-  const IDLE = A.idleCompact ? { afterMin: 30, minTokens: 50_000, everyMin: 10, ...(typeof A.idleCompact === "object" ? A.idleCompact : {}) } : null;
   let idleRunning = false;
   const sameModel = (a, b) => a && b && a.providerID === b.providerID && (a.id || a.modelID) === (b.id || b.modelID);
   async function idleCompactPass() {
     if (idleRunning) return;
     idleRunning = true;
     try {
+      // Read live: Settings › Auto can turn it on, off or re-point the model while HQ runs.
+      const IDLE = A.idleCompact ? { afterMin: 30, minTokens: 50_000, everyMin: 10, ...(typeof A.idleCompact === "object" ? A.idleCompact : {}) } : null;
+      if (!IDLE) return;
       for (const b of backends.values()) {
         if (b.removed) continue;
         let active;
@@ -842,7 +846,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     setInterval(() => tidyPass().catch((e) => log(`tidy: ${e.message}`)), 15 * 60_000).unref?.();
   }
 
-  if (IDLE) setInterval(() => idleCompactPass().catch(() => {}), IDLE.everyMin * 60_000).unref?.();
+  setInterval(() => idleCompactPass().catch(() => {}), 10 * 60_000).unref?.(); // shortcut: fixed 10-min pass; the pass itself reads the setting, everyMin is config-file only
 
   if (A.midTurnAt > 0) setInterval(() => midTurnPass().catch((e) => log(`mid-turn compaction: ${e.message}`)), 30_000).unref?.();
 
@@ -928,13 +932,14 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     /** Settings › Auto: the models Auto uses now. */
     models() {
       const pick = (m) => (m ? { providerID: m.providerID, modelID: m.modelID, label: m.label || "", images: m.images } : null);
-      return { primary: pick(A.primary), fallback: pick(A.fallback) };
+      return { primary: pick(A.primary), fallback: pick(A.fallback), idleCompact: A.idleCompact ? { model: pick(typeof A.idleCompact === "object" ? A.idleCompact.model : null) } : null };
     },
     /** Settings › Auto: switch models while running. A model's extras (start, busyCheck…) stay only if it's the same model. */
-    setModels(primary, fallback) {
+    setModels(primary, fallback, idle = undefined) {
       const keep = (old, m) => (m && old && old.providerID === m.providerID && old.modelID === m.modelID ? { ...old, ...m } : m);
       A.primary = keep(A.primary, primary);
       A.fallback = keep(A.fallback, fallback);
+      if (idle !== undefined) A.idleCompact = idle === null ? false : idle === "own" ? true : { model: idle };
       PRIMARY = A.primary?.label || "the main model";
       FALLBACK = A.fallback?.label || "the fallback model";
       return { primary: A.primary, fallback: A.fallback };

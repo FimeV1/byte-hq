@@ -457,6 +457,7 @@ button.sb-label:hover { color: var(--text-2); }
 .rowline { display: flex; align-items: center; gap: 10px; background: var(--field); border-radius: var(--r); padding: 8px 11px; }
 .rowline .grow { flex: 1; min-width: 0; }
 .rowline small { color: var(--dim); display: block; font-size: 12.5px; line-height: 17px; overflow-wrap: anywhere; }
+.info-dot { display: inline-flex; align-items: center; margin-right: 4px; opacity: 0.5; cursor: help; }
 .status { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .status.open { background: var(--add); } .status.down { background: var(--del); } .status.connecting { background: var(--warn); }
 

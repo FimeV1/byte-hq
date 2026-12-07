@@ -90,6 +90,7 @@ export type OtherMsg = {
 
 /** A model Auto uses (config.auto.primary / fallback). images: false = it can't see pictures. */
 export type AutoModel = { providerID: string; modelID: string; label?: string; images?: boolean };
+export type IdleCompact = null | "own" | AutoModel;
 
 /** A background job (a shell command run with background: true, or a background subagent). */
 export type Job = { kind: string; id: string; sessionID: string; status: string; title?: string; command?: string; time: { started: number } };
