@@ -1,11 +1,12 @@
 /* Roo: a little pixel mascot that sits on the message box.
    It reacts to what is happening: paws tap while you type, a thinking bubble while a reply
    is being written, a hop when it lands, a yawn and then sleep when nobody types for a
-   while, and in a new chat it sits bigger in the middle of the box and says hi.
+   while, and in a new chat it sits bigger in the middle of the box and may say hi.
    It never covers the chat: it reserves its own height under the message list, slides to a
    spot with no buttons or text under it (or ducks behind the box), ducks while you scroll
-   back, and lets clicks through while text is being selected. Double-click hides it for the
-   tab; Settings > This device turns it off (window.Roo, saved in localStorage).
+   back, and lets clicks through while text is being selected. Clicking it hops and says a
+   line. Its own bubbles show only some of the time; its mute button (on hover) or Settings >
+   This device stops them, and Settings also turns it off (window.Roo, in localStorage).
    index.html points it at HQ's markup with data- attributes: data-bar, data-perch,
    data-messages, data-busy, data-user, data-dark. */
 (function () {
@@ -32,6 +33,15 @@
     syncToggles();
     try { window.dispatchEvent(new CustomEvent("roo-change", { detail: v })); } catch (e) {}
   }
+  function syncMute() {
+    if (!muteBtn) return;
+    var q = isQuiet();
+    muteBtn.textContent = q ? "🔇" : "🔈";
+    var label = q ? "Let Roo talk on its own again" : "Mute Roo: it only talks when you click it";
+    muteBtn.title = label;
+    muteBtn.setAttribute("aria-label", label);
+    muteBtn.setAttribute("aria-pressed", q ? "true" : "false");
+  }
   function syncToggles() {
     var on = isOn();
     var els = document.querySelectorAll("[data-roo-toggle]");
@@ -45,7 +55,20 @@
       else el.setAttribute("aria-label", label);
     }
   }
-  window.Roo = { isOn: isOn, set: setOn };
+  // Muted ("quiet"): no bubbles of its own, only when clicked. Shared like the on/off switch.
+  function isQuiet() {
+    try {
+      return localStorage.getItem("hqRooQuiet") === "1";
+    } catch (e) { return false; }
+  }
+  function setQuiet(v) {
+    try {
+      localStorage.setItem("hqRooQuiet", v ? "1" : "0");
+    } catch (e) {}
+    syncMute();
+    try { window.dispatchEvent(new CustomEvent("roo-quiet", { detail: v })); } catch (e) {}
+  }
+  window.Roo = { isOn: isOn, set: setOn, isQuiet: isQuiet, setQuiet: setQuiet };
   document.addEventListener("click", function (e) {
     var t = e.target.closest && e.target.closest("[data-roo-toggle]");
     if (!t || t.type === "checkbox") return;
@@ -166,6 +189,16 @@
     "#hq-roo.hero .roo-bubble{right:auto;left:" + (W + 1) + "px;bottom:" + (H - 15) + "px;font-size:6.5px;" +
     "padding:1.5px 4px;border-width:1px;border-radius:5px;box-shadow:0 1px 4px rgba(0,0,0,.15)}" +
     "#hq-roo.hero .roo-bubble:after{display:none}" +
+    "#hq-roo .roo-mute{position:absolute;top:-7px;right:-3px;width:17px;height:17px;padding:0;" +
+    "display:flex;align-items:center;justify-content:center;border-radius:50%;cursor:pointer;" +
+    "font:10px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;background:#fff;" +
+    "border:1px solid #13785f;box-shadow:0 1px 4px rgba(0,0,0,.18);opacity:0;pointer-events:none;" +
+    "transition:opacity .15s ease}" +
+    "#hq-roo:hover .roo-mute,#hq-roo.show-mute .roo-mute{opacity:1;pointer-events:auto}" +
+    "#hq-roo.peek .roo-mute,#hq-roo.noclick .roo-mute{display:none}" +
+    "#hq-roo.hero .roo-mute{transform:scale(.6);top:-4px;right:0}" +
+    "[data-theme=dark] #hq-roo .roo-mute,#hq-roo.dark .roo-mute{background:#14201c}" +
+    "[data-theme=light] #hq-roo.dark .roo-mute{background:#fff}" +
     "#hq-roo.hero.hero-up .roo-bubble{left:50%;bottom:" + (H + 1) + "px;transform:translateX(-50%)}" +
     "@media (prefers-reduced-motion:reduce){#hq-roo *{animation:none!important;transition:none!important}}" +
     "@media print{#hq-roo{display:none}}";
@@ -174,6 +207,7 @@
   var root, body, sprite, bubble;
   var anchor = null, row = null, scroller = null;
   var busy = false, busySince = 0, typingUntil = 0, lastActive = Date.now();
+  var think2Tried = false, muteT = 0, muteBtn = null;
   var timer = 0, idleGen = 0, hero = false, wasEmpty = null;
   var asleep = false, frame = "", bubbleKind = "", bubbleTimer = 0, tapTick = false, specialUntil = 0, special = "";
 
@@ -184,6 +218,8 @@
     "still here!", "drink some water", "stretch break?", "I like your typing", "small but mighty",
     "is it snack time", "you're doing great", "one more hop", "nap later, maybe", "pixel perfect",
     "I'd high-five you but, paws", "*proud little bounce*", "careful, I bounce back"];
+  // How often each bubble it says on its own shows (clicks always answer).
+  var CHANCE = { hello: 0.6, think: 0.4, think2: 0.5, done: 0.35, wake: 0.3 };
   var THINK2 = ["still on it", "hmm…", "big one"];
   var DONE = ["done!", "ta-da", "there you go", "✓"];
   var deck = [];
@@ -201,6 +237,11 @@
     bubble.innerHTML = html;
     bubble.classList.add("on");
     if (ms) bubbleTimer = setTimeout(hush, ms);
+  }
+  function autoSay(kind, html, ms) {
+    if (isQuiet() || Math.random() > CHANCE[kind]) return false;
+    say(kind, html, ms);
+    return true;
   }
   function hush() { bubbleKind = ""; bubble.classList.remove("on"); }
 
@@ -237,7 +278,7 @@
     setTimeout(function () { root && root.classList.remove("glide"); }, 500);
     if (v) {
       hop();
-      if (!busy && !asleep) say("hello", pick(["hi! what are we doing today?", "g'day! ask me anything",
+      if (!busy && !asleep) autoSay("hello", pick(["hi! what are we doing today?", "g'day! ask me anything",
         "hey :) ready when you are", "ooh, a new chat"]), 3200);
     } else if (bubbleKind === "hello") hush();
   }
@@ -351,14 +392,16 @@
 
     var b = isBusy();
     if (b && !busy) {
-      busy = true; busySince = now; wake();
-      say("think", '<span class="roo-dots"><i></i><i></i><i></i></span>');
-    } else if (b && busy && now - busySince > 25000 && bubbleKind === "think") {
-      say("think2", pick(THINK2) + ' <span class="roo-dots"><i></i><i></i><i></i></span>');
+      busy = true; busySince = now; think2Tried = false; wake();
+      autoSay("think", '<span class="roo-dots"><i></i><i></i><i></i></span>');
+    } else if (b && busy && now - busySince > 25000 && !think2Tried) {
+      think2Tried = true;
+      autoSay("think2", pick(THINK2) + ' <span class="roo-dots"><i></i><i></i><i></i></span>');
     } else if (!b && busy) {
       busy = false; lastActive = now;
       hop(true);
-      say("done", pick(DONE), 1800);
+      if (bubbleKind === "think" || bubbleKind === "think2") hush();
+      autoSay("done", pick(DONE), 1800);
     }
 
     var idleFor = now - lastActive;
@@ -384,7 +427,7 @@
       asleep = false;
       root.classList.remove("asleep");
       hop();
-      if (!busy) say("wake", "!", 900);
+      if (!busy) autoSay("wake", "!", 900);
     }
   }
 
@@ -409,7 +452,7 @@
     if (root) root.remove();
     var st = document.getElementById("hq-roo-style");
     if (st) st.remove();
-    root = null; frame = ""; placed = ""; scanKey = ""; hero = false; busy = false; asleep = false;
+    root = null; muteBtn = null; frame = ""; placed = ""; scanKey = ""; hero = false; busy = false; asleep = false;
   }
   function start() {
     if (!isOn() || root || !document.body) return;
@@ -423,10 +466,21 @@
     if (cfg.dark === "1") root.className = "dark";
     root.innerHTML = '<div class="roo-body" title="Roo"><div class="roo-sprite"></div></div>' +
       '<div class="roo-bubble" role="status" aria-live="off"></div>' +
+      '<button type="button" class="roo-mute"></button>' +
       '<span class="roo-z">z</span><span class="roo-z">z</span><span class="roo-z">z</span>';
     body = root.firstChild;
     sprite = body.firstChild;
     bubble = root.querySelector(".roo-bubble");
+    muteBtn = root.querySelector(".roo-mute");
+    syncMute();
+    muteBtn.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    muteBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var q = !isQuiet();
+      setQuiet(q);
+      hop();
+      say("hi", q ? "ok, I'll only talk when you click me" : "yay, I can chat again!", 2200);
+    });
     document.body.appendChild(root);
     findAnchor();
     setFrame("idle");
@@ -443,7 +497,10 @@
     // of them show before any repeats. (No double-click action: fast clicking used to hide it.)
     body.addEventListener("click", function () {
       wake(); hop();
-      if (busy) return;  // keep the thinking bubble while a reply is written
+      root.classList.add("show-mute");
+      clearTimeout(muteT);
+      muteT = setTimeout(function () { root && root.classList.remove("show-mute"); }, 3500);
+      if (bubbleKind === "think" || bubbleKind === "think2") return;  // keep the thinking bubble
       if (!deck.length) deck = LINES.slice().sort(function () { return Math.random() - 0.5; });
       say("hi", deck.pop(), 1600);
     });

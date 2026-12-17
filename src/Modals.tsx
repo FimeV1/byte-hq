@@ -555,7 +555,7 @@ export function GitDialog() {
 
 /** Settings › This device: Roo, the pixel mascot on the message box. public/mascot.js owns the setting
  *  (window.Roo, saved in localStorage) and fires "roo-change" when it changes. */
-type RooApi = { isOn(): boolean; set(on: boolean): void };
+type RooApi = { isOn(): boolean; set(on: boolean): void; isQuiet(): boolean; setQuiet(quiet: boolean): void };
 function RooRow() {
   const roo = () => (window as unknown as { Roo?: RooApi }).Roo;
   const [on, setOn] = useState(() => roo()?.isOn() ?? true);
@@ -568,6 +568,23 @@ function RooRow() {
     <div className="rowline">
       <div className="grow">Roo<small>The little pixel mascot that sits on the message box and reacts while you type and while a reply is written.</small></div>
       <button type="button" className={"btn" + (on ? " on" : "")} aria-pressed={on} onClick={() => roo()?.set(!on)}>{on ? "On" : "Off"}</button>
+    </div>
+  );
+}
+
+/** Settings › This device: whether Roo says things on its own (muted = only when clicked; same as its mute button). */
+function RooTalkRow() {
+  const roo = () => (window as unknown as { Roo?: RooApi }).Roo;
+  const [talks, setTalks] = useState(() => !(roo()?.isQuiet() ?? false));
+  useEffect(() => {
+    const f = (e: Event) => setTalks(!(e as CustomEvent<boolean>).detail);
+    window.addEventListener("roo-quiet", f);
+    return () => window.removeEventListener("roo-quiet", f);
+  }, []);
+  return (
+    <div className="rowline">
+      <div className="grow">Roo talks on its own<small>Now and then it says hi, shows a thinking bubble or cheers when a reply lands. Off: it only talks when you click it. The mute button on Roo does the same.</small></div>
+      <button type="button" className={"btn" + (talks ? " on" : "")} aria-pressed={talks} onClick={() => roo()?.setQuiet(talks)}>{talks ? "On" : "Off"}</button>
     </div>
   );
 }
@@ -617,6 +634,7 @@ export function SettingsDialog() {
         <ThemeRow />
         <NotificationsRow />
         <RooRow />
+        <RooTalkRow />
       </div>
       <div className="field-label">Help</div>
       <div className="rows">
