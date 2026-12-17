@@ -62,6 +62,9 @@ export function copyInstruction(base, worktree, home) {
     // After an Apply the copy is gone. A chat once made its own worktree and moved into it (OpenCode's own tool hints
     // suggest it), and HQ could then neither review nor apply that work. HQ gives the chat a new copy instead.
     `Never make your own worktree or move this chat to another folder: if this folder is gone, say so, and HQ makes a new copy. ` +
+    // HQ runs the project's tests itself when a turn that changed files ends (auto.mjs testAfterTurn / Auto).
+    `HQ runs this project's tests in the copy when your turn ends, so run only quick checks yourself (syntax, a linter ` +
+    `on the files you changed, a small self-check of new logic), not long test suites. ` +
     `When you finish, the user tests this copy in HQ and applies it to live; never restart live services from a copy.`
   );
 }

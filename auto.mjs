@@ -540,6 +540,25 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     else await call(b, "POST", `/session/${sid}/prompt`, { text: say });
     return true;
   }
+  /** Non-Auto copy chats: run the copy's tests once per finished turn that changed files (afterTurn). */
+  async function testAfterTurn(b, sid, meta) {
+    const msgs = (await call(b, "GET", `/session/${sid}/message?limit=200`)).data.reverse();
+    if ([...msgs].reverse().find((m) => m.type === "idle")?.outcome !== "succeeded") return;
+    let start = null; // the turn that just ended starts at the first prompt after the previous idle marker
+    for (let i = msgs.length - 1, seenIdle = false; i >= 0; i--) {
+      if (msgs[i].type === "idle") {
+        if (seenIdle) break;
+        seenIdle = true;
+      } else if (msgs[i].type === "user") start = msgs[i];
+    }
+    if (!start || meta.hqTestedTurn === start.id) return;
+    const files = (await call(b, "GET", `/session/${sid}/diff?from=${start.id}&context=0`)).data;
+    if (!files.length) return;
+    await setMeta(b, sid, { hqTestedTurn: start.id });
+    const t = await testCopy(b, sid).catch((e) => ({ ok: false, summary: `couldn't run the tests: ${e.message}` }));
+    log(`copy ${sid}: tests after the turn ${t.ok ? "passed" : "FAILED"} (${t.summary})`);
+  }
+
   async function afterTurn(b, sid) {
     if (busy.has(sid)) return;
     busy.add(sid);
@@ -549,6 +568,12 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       // Any chat (Auto or not): a turn that ended by announcing a step it didn't take gets "go on" instead of being
       // treated as finished (and Auto's review waits, since the task isn't done).
       if (!ses.parentID && !meta.hqCopy?.applied && !meta.hqCopy?.discarded && (await goOnIfStalled(b, sid, ses))) return;
+      // Not Auto: HQ still runs a copy's tests when a turn that changed files ends, so the model doesn't have to run long
+      // suites itself. The result shows in the copy bar; nothing is sent to the chat, and no review starts.
+      if (!meta.hqAuto && !ses.parentID) {
+        if (testCopy && meta.hqCopy?.worktree && !meta.hqCopy.applied && !meta.hqCopy.discarded) await testAfterTurn(b, sid, meta);
+        return;
+      }
       if (!meta.hqAuto || ses.parentID) return;
       // A copy that's already applied or discarded has no folder left: nothing to review or fix (2026-11-15: a review
       // still running at Apply saw its copy vanish, and Auto sent the model a fix round for a copy that no longer existed).

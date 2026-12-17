@@ -6,6 +6,10 @@
   Before this, the chat was left on a folder that no longer existed, the model could make a worktree of its own,
   and Apply then refused it. An earlier Apply whose Restart wasn't pressed keeps its Restart button. Copy chats are
   also told never to make their own worktree or move the chat.
+- **Tests run by HQ in every copy chat:** when a turn that changed files ends, HQ runs the project's Test in the copy
+  (Auto chats already did, before their review) and shows the result in the copy bar. Copy chats are told to run only
+  quick checks themselves.
+- **Review card: "Fix these anyway"** on a review that passed but still listed optional points.
 
 ## 0.5.0
 - **Desktop app** for macOS, Windows and Linux (`desktop/`): download, open, chat. It bundles OpenCode 2.4.4 (pinned

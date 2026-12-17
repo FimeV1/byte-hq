@@ -57,6 +57,22 @@ export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUs
             </button>
           </div>
         )}
+        {/* A review that passed can still list optional points (tidying, rare cases): a button for when the user wants them done. */}
+        {!running && /VERDICT:\s*OK/i.test(text) && /^\s*(\d+[.)]|[-*])\s+\S/m.test(text.replace(/^.*VERDICT:.*$/im, "")) && (
+          <div className="rv-btns">
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                sendPrompt(
+                  `${review.label} independently reviewed your last changes. It found nothing that must change, but listed these points:\n\n${text}\n\nThe user wants them fixed too. Fix each one with the smallest change that does it. If one isn't worth changing or you disagree, say why instead of changing the code.`,
+                ).catch(() => {})
+              }
+            >
+              Fix these anyway
+            </button>
+          </div>
+        )}
       </div>
     );
   }
