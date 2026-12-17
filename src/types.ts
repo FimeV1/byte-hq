@@ -165,6 +165,10 @@ export type CopyInfo = {
   base: string; worktree: string; projectID: string; applied?: string; discarded?: boolean;
   /** Services the applied files belong to (from the project's restart map), offered as a Restart button. */
   restart?: string[]; restarted?: { at: number; ok: boolean; summary: string };
+  /** Set when the chat carried on after Apply/Discard and got a new copy (copies.mjs renew): turns before it
+   * belong to the earlier copies, listed in `earlier` (newest last). */
+  since?: number;
+  earlier?: { worktree: string; applied?: string; discarded?: boolean; restart?: string[]; restarted?: { at: number; ok: boolean; summary: string } }[];
 };
 export type TestStep = { name: string; exit: number; output: string };
 export type TestResult = { ok: boolean; at: number; ran: number; changed: number; summary: string; steps: TestStep[] };

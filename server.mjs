@@ -647,6 +647,9 @@ async function handle(req, res) {
     return json(res, 401, { message: "Login required" });
   }
 
+  // A copy chat carrying on after Apply/Discard gets a new copy first (copies.renew; its old folder is gone).
+  const pm = req.method === "POST" && /^\/oc\/([^/]+)\/api\/session\/([^/]+)\/prompt$/.exec(p);
+  if (pm && backends.get(pm[1])) await copies.renew(pm[1], pm[2]).catch((e) => stamp(`copy renew: ${e.message}`));
   if (p.startsWith("/oc/")) {
     const [, , id, ...rest] = p.split("/");
     const backend = backends.get(id);

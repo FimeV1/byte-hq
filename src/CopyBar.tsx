@@ -12,8 +12,14 @@ export function CopyBar() {
   const running = useStore((s) => (sid ? !!s.active[sid] : false));
   const result = useStore((s) => (sid ? s.copyTests[sid] : undefined));
   const projectName = useStore((s) => s.projects.find((p) => p.id === s.current?.space.projectId)?.name);
-  // Has any turn changed a file on the copy? (Per-turn diffs, as in the Edited files cards.)
-  const changed = useStore((s) => (sid ? Object.values(s.chat[sid]?.diffs || {}).some((f) => f.length > 0) : false));
+  // Has any turn changed a file on the copy? (Per-turn diffs, as in the Edited files cards.) After a renew only the
+  // turns since the new copy count: older ones were applied or discarded with the earlier copy.
+  const since = (ses?.metadata?.hqCopy as CopyInfo | undefined)?.since || 0;
+  const changed = useStore((s) => {
+    const c = sid ? s.chat[sid] : undefined;
+    if (!c) return false;
+    return Object.entries(c.diffs || {}).some(([uid, f]) => f.length > 0 && (!since || (c.messages.find((m) => m.id === uid)?.time.created ?? 0) >= since));
+  });
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "apply" | "discard" | "restart">("");
   const copy = ses?.metadata?.hqCopy as CopyInfo | undefined;
@@ -45,12 +51,24 @@ export function CopyBar() {
       </div>
     );
   }
+  const prev = [...(copy.earlier || [])].reverse().find((e) => e.applied && e.restart?.length && !e.restarted);
+  const prevRestart = prev ? (
+    <div className="cb-row">
+      <GitBranch size={15} />
+      <span className="q-text">The change applied earlier (commit {prev.applied}) loads when these restart:</span>
+      <button type="button" className="btn primary" disabled={!!busy || running}
+        onClick={() => (setBusy("restart"), restartCopy().finally(() => setBusy("")))}>
+        {busy === "restart" ? <LoaderCircle size={13} className="spin" /> : `Restart ${prev.restart!.join(", ")}`}
+      </button>
+    </div>
+  ) : null;
   if (copy.discarded) return <div className="queued cb done"><GitBranch size={15} /><span className="q-text">The copy was discarded; {name} was not changed.</span></div>;
 
   // Nothing to test or apply yet: say so, and only offer to throw the copy away.
   if (!changed)
     return (
       <div className="queued cb">
+        {prevRestart}
         <div className="cb-row">
           <GitBranch size={15} />
           <span className="q-text">Working on a copy of {name} · no changes yet</span>
@@ -67,6 +85,7 @@ export function CopyBar() {
   const ok = shown ? shown.ok : last?.ok;
   return (
     <div className="queued cb">
+      {prevRestart}
       <div className="cb-row">
         <GitBranch size={15} />
         <span className="q-text">

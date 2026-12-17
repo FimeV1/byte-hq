@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { api, ApiError, eventsUrl, hq } from "./api";
 import type {
-  AssistantMsg, Attachment, Backend, Form, TestResult, FileDiff, InboxItem, Model, ModelCheck, ModelChecks, MediaMakers, ModelRef, Msg, Part, PermissionRequest, PermissionRule, Project, SavedPrompt, Session, Space, UserMsg,
+  AssistantMsg, Attachment, Backend, CopyInfo, Form, TestResult, FileDiff, InboxItem, Model, ModelCheck, ModelChecks, MediaMakers, ModelRef, Msg, Part, PermissionRequest, PermissionRule, Project, SavedPrompt, Session, Space, UserMsg,
 } from "./types";
 import { spaceKey } from "./types";
 
@@ -922,8 +922,10 @@ function fetchTurnDiff(backend: string, sid: string, turn: Turn) {
   const session = findSession(sid)?.session;
   const put = (files: FileDiff[]) => setChat(sid, (x) => ({ ...x, diffs: { ...x.diffs, [turn.userId!]: files } }));
   // A copy that was applied or discarded has no folder any more: the snapshot diff can only fail (a 500 in the console).
-  const copy = session?.metadata?.hqCopy as { applied?: string; discarded?: boolean } | undefined;
+  const copy = session?.metadata?.hqCopy as { applied?: string; discarded?: boolean; since?: number } | undefined;
   if (copy?.applied || copy?.discarded) return put(filesFromTools(turn));
+  // A turn from before the chat got its current copy (copies.mjs renew) was made on an earlier copy, now gone.
+  if (copy?.since && (turn.users[0]?.time.created ?? 0) < copy.since) return put(filesFromTools(turn));
   api
     .turnDiff(backend, sid, turn.userId!)
     // Nothing from the snapshot diff (not a git repository, or ignored files): use the edits themselves.
@@ -1248,7 +1250,13 @@ export async function restartCopy() {
   try {
     const r = await hq.copyRestart(c.space.backend, sid);
     const meta = currentSession()?.metadata || {};
-    patchSession(sid, { metadata: { ...meta, hqCopy: { ...(meta.hqCopy as object), restarted: { at: Date.now(), ok: r.ok, summary: r.summary } } } });
+    const copy = meta.hqCopy as CopyInfo;
+    const restarted = { at: Date.now(), ok: r.ok, summary: r.summary };
+    // After a renew the Restart belongs to the last earlier copy that was applied and not restarted yet.
+    const prev = copy?.applied ? undefined : [...(copy?.earlier || [])].reverse().find((e) => e.applied && e.restart?.length && !e.restarted);
+    patchSession(sid, { metadata: { ...meta, hqCopy: prev
+      ? { ...copy, earlier: copy.earlier!.map((e) => (e === prev ? { ...e, restarted } : e)) }
+      : { ...copy, restarted } } });
     toast(r.summary, r.ok ? "ok" : "error");
   } catch (e) {
     fail("Not restarted")(e);

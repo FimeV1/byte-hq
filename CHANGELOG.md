@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- **Copy chats carry on after Apply:** the next message in a chat whose copy was applied or discarded first gets a
+  fresh copy of the live project (the chat keeps its history), so a second change can be tested and applied too.
+  Before this, the chat was left on a folder that no longer existed, the model could make a worktree of its own,
+  and Apply then refused it. An earlier Apply whose Restart wasn't pressed keeps its Restart button. Copy chats are
+  also told never to make their own worktree or move the chat.
+
 ## 0.5.0
 - **Desktop app** for macOS, Windows and Linux (`desktop/`): download, open, chat. It bundles OpenCode 2.4.4 (pinned
   with checksums) and HQ's server, runs both on `127.0.0.1` with random passwords, signs its window in by itself, and

@@ -59,6 +59,9 @@ export function copyInstruction(base, worktree, home) {
     `The live project is ${base}: never edit files there, never run commands in it, never copy files into it ` +
     `(HQ blocks it). Wherever AGENTS.md or any other note names ${short} or ${base}, for you that means ` +
     `this copy. If something you need only exists in the live folder, say so instead of going there. ` +
+    // After an Apply the copy is gone. A chat once made its own worktree and moved into it (OpenCode's own tool hints
+    // suggest it), and HQ could then neither review nor apply that work. HQ gives the chat a new copy instead.
+    `Never make your own worktree or move this chat to another folder: if this folder is gone, say so, and HQ makes a new copy. ` +
     `When you finish, the user tests this copy in HQ and applies it to live; never restart live services from a copy.`
   );
 }
@@ -142,6 +145,36 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
     return roles.map((r) => `${C.name(r)} <${C.email}>`);
   }
 
+  /** A new OpenCode worktree of the project (a copy's folder), named by the time. */
+  async function newWorktree(b, projectID) {
+    const name = "hq-" + new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    return (await call(b, "POST", "/worktree", { projectID, name })).directory;
+  }
+
+  /** Link the gitignored tool folders into a copy (see the comment inside). */
+  async function linkTools(b, base, worktree) {
+    // Gitignored tool folders the project's own docs tell models to use (e.g. `.venv/bin/python …`). Linked, not
+    // copied, so the checks work in the copy instead of sending the model to the live folder.
+    // OpenCode fills the worktree in the background, so wait for its checkout (.git) first.
+    if (!isWindows(worktree)) {
+      for (const d of [".venv", "node_modules"]) {
+        // Absolute paths only: while the worktree folder doesn't exist yet, the shell starts in the live project.
+        const src = qPosix(base + "/" + d);
+        const w = qPosix(worktree);
+        const r = await run(b, base,
+          `i=0; while [ ! -e ${w}/.git ] && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done; cd ${w} || exit 1; ` +
+          // A link is a file to git: a "dir/" ignore pattern doesn't cover it, and Apply runs `git add -A`. So
+          // make the link, then keep it only if git ignores it (no change shows up); otherwise remove it.
+          `if [ -d ${src} ] && [ ! -e ${d} ]; then ln -s ${src} ${d}; ` +
+          `if [ -z "$(git status --porcelain -- ${d})" ]; then echo linked; else rm -f ${d}; echo not-ignored; fi; else echo skipped; fi`, 30_000,
+        ).catch((e) => ({ exit: 1, output: e.message }));
+        if (r.output.includes("linked")) log(`copy: linked ${d} into ${worktree}`);
+        else if (r.output.includes("not-ignored")) log(`copy: did not link ${d}: git would treat the link as a new file (add a plain "${d}" line to .gitignore)`);
+        else if (r.exit !== 0) log(`copy: could not link ${d}: ${r.output.trim().slice(-200)}`);
+      }
+    }
+  }
+
   return {
     /** Is this folder inside a git repository (so a chat in it can work on a copy)? */
     async isGit(backendId, dir) {
@@ -156,8 +189,7 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
       const projectID = info.project?.id;
       const isGit = (await run(b, base, "git rev-parse --is-inside-work-tree")).output.trim() === "true";
       if (!projectID || !isGit) throw new Error("that folder isn't a git repository, so it can't be copied");
-      const name = "hq-" + new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
-      const worktree = (await call(b, "POST", "/worktree", { projectID, name })).directory;
+      const worktree = await newWorktree(b, projectID);
       // Keep the chat out of the live project (copy chats had said they were working on live: the
       // docs they read name the live folder as "the" source of truth, and nothing told them they were on a copy).
       // Deny rules come last, so they win even over "allow everything"; they are kept in the metadata so the app
@@ -173,28 +205,37 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
       // Say it in words too: the model otherwise only sees an unfamiliar folder path.
       await call(b, "PUT", `/experimental/session/${ses.id}/instructions/entries/hq-copy`, { value: copyInstruction(base, worktree, b.home) })
         .catch((e) => log(`copy instruction: ${e.message}`));
-      // Gitignored tool folders the project's own docs tell models to use (e.g. `.venv/bin/python …`). Linked, not
-      // copied, so the checks work in the copy instead of sending the model to the live folder.
-      // OpenCode fills the worktree in the background, so wait for its checkout (.git) first.
-      if (!isWindows(worktree)) {
-        for (const d of [".venv", "node_modules"]) {
-          // Absolute paths only: while the worktree folder doesn't exist yet, the shell starts in the live project.
-          const src = qPosix(base + "/" + d);
-          const w = qPosix(worktree);
-          const r = await run(b, base,
-            `i=0; while [ ! -e ${w}/.git ] && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done; cd ${w} || exit 1; ` +
-            // A link is a file to git: a "dir/" ignore pattern doesn't cover it, and Apply runs `git add -A`. So
-            // make the link, then keep it only if git ignores it (no change shows up); otherwise remove it.
-            `if [ -d ${src} ] && [ ! -e ${d} ]; then ln -s ${src} ${d}; ` +
-            `if [ -z "$(git status --porcelain -- ${d})" ]; then echo linked; else rm -f ${d}; echo not-ignored; fi; else echo skipped; fi`, 30_000,
-          ).catch((e) => ({ exit: 1, output: e.message }));
-          if (r.output.includes("linked")) log(`copy: linked ${d} into ${worktree}`);
-          else if (r.output.includes("not-ignored")) log(`copy: did not link ${d}: git would treat the link as a new file (add a plain "${d}" line to .gitignore)`);
-          else if (r.exit !== 0) log(`copy: could not link ${d}: ${r.output.trim().slice(-200)}`);
-        }
-      }
+      await linkTools(b, base, worktree);
       log(`copy: ${base} -> ${worktree} (${backendId})`);
       return ses;
+    },
+
+    /**
+     * A copy chat that carries on after Apply or Discard gets a NEW copy of live before its next message (called by
+     * server.mjs on every prompt; does nothing otherwise). Apply deletes the copy, but the chat stays open: without
+     * this it sat on a folder that no longer existed, the model made its own worktree, and HQ could then neither
+     * review nor apply the next change. The chat keeps its history; `since` marks where the new copy starts (older
+     * turns' diffs belong to the earlier copy), `earlier` keeps the old ones (an Apply whose Restart wasn't pressed
+     * yet stays on offer).
+     */
+    async renew(backendId, sid) {
+      const b = machine(backendId);
+      const ses = await getSes(b, sid);
+      const c = ses?.metadata?.hqCopy;
+      if (!c?.worktree || !(c.applied || c.discarded)) return null;
+      const worktree = await newWorktree(b, c.projectID);
+      await call(b, "POST", `/session/${sid}/move`, { directory: worktree });
+      await call(b, "PUT", `/experimental/session/${sid}/instructions/entries/hq-copy`, { value: copyInstruction(c.base, worktree, b.home) })
+        .catch((e) => log(`copy instruction: ${e.message}`));
+      await linkTools(b, c.base, worktree);
+      const { applied, discarded, restart, restarted } = c;
+      const earlier = [...(c.earlier || []), { worktree: c.worktree, applied, discarded, restart, restarted }].slice(-10);
+      await setMeta(b, sid, {
+        hqCopy: { base: c.base, worktree, projectID: c.projectID, guard: c.guard, since: Date.now(), earlier },
+        hqTest: null,
+      });
+      log(`copy renewed after ${applied ? "apply " + applied : "discard"}: ${c.base} -> ${worktree} (${backendId})`);
+      return worktree;
     },
 
     /** Syntax-check changed files, then run the project's test command, inside the copy. */
@@ -385,7 +426,10 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
       const b = machine(backendId);
       const ses = await getSes(b, sid);
       const c = ses.metadata?.hqCopy;
-      if (!c?.applied || !c.restart?.length) throw new Error("nothing to restart for this chat");
+      // The applied copy, or (after renew) the last earlier copy that was applied and not restarted yet.
+      const prev = c?.applied ? null : [...(c?.earlier || [])].reverse().find((e) => e.applied && e.restart?.length && !e.restarted);
+      const t = c?.applied ? c : prev;
+      if (!t?.applied || !t.restart?.length) throw new Error("nothing to restart for this chat");
       const project = projects().find((p) => p.backend === backendId && p.directory === c.base);
       const R = project?.restart;
       if (!R) throw new Error("this project has no restart settings");
@@ -394,7 +438,7 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
         if (chk.exit !== 0) throw new Error(chk.output.trim().slice(-400) || "the safety check refused");
       }
       const results = [];
-      for (const name of c.restart) {
+      for (const name of t.restart) {
         const r = await run(b, c.base, R.commands[name], 180_000, { raw: true });
         results.push({ name, exit: r.exit, output: r.output.trim().slice(-300) });
         if (r.exit !== 0) break;
@@ -403,11 +447,14 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
       if (R.verify && results.every((r) => r.exit === 0)) verify = await run(b, c.base, R.verify, 120_000, { raw: true });
       const ok = results.every((r) => r.exit === 0) && (!verify || verify.exit === 0);
       const summary = ok
-        ? `Restarted ${c.restart.join(", ")}${verify ? "; everything is back up" : ""}.`
+        ? `Restarted ${t.restart.join(", ")}${verify ? "; everything is back up" : ""}.`
         : results.find((r) => r.exit !== 0)
           ? `Restarting ${results.find((r) => r.exit !== 0).name} failed: ${results.find((r) => r.exit !== 0).output}`
           : `Restarted, but the health check found a problem:\n${verify.output.trim().slice(-600)}`;
-      await setMeta(b, sid, { hqCopy: { ...c, restarted: { at: Date.now(), ok, summary } } });
+      const restarted = { at: Date.now(), ok, summary };
+      await setMeta(b, sid, { hqCopy: prev
+        ? { ...c, earlier: c.earlier.map((e) => (e === prev ? { ...e, restarted } : e)) }
+        : { ...c, restarted } });
       log(`copy restart (${backendId} ${c.base}): ${summary.split("\n")[0]}`);
       return { ok, summary, results, verify: verify ? verify.output.trim().slice(-800) : null };
     },
