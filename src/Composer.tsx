@@ -530,6 +530,7 @@ export function Composer() {
         {slash && <SlashMenu items={slash} index={slashAt} onPick={pickPrompt} onHover={setSlashAt} />}
         <div
           className="composer"
+          data-running={running ? "1" : undefined}
           onClick={(e) => e.target === e.currentTarget && ta.current?.focus()}
           onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
           onDrop={(e) => {

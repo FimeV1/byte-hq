@@ -553,6 +553,25 @@ export function GitDialog() {
   );
 }
 
+/** Settings › This device: Roo, the pixel mascot on the message box. public/mascot.js owns the setting
+ *  (window.Roo, saved in localStorage) and fires "roo-change" when it changes. */
+type RooApi = { isOn(): boolean; set(on: boolean): void };
+function RooRow() {
+  const roo = () => (window as unknown as { Roo?: RooApi }).Roo;
+  const [on, setOn] = useState(() => roo()?.isOn() ?? true);
+  useEffect(() => {
+    const f = (e: Event) => setOn(!!(e as CustomEvent<boolean>).detail);
+    window.addEventListener("roo-change", f);
+    return () => window.removeEventListener("roo-change", f);
+  }, []);
+  return (
+    <div className="rowline">
+      <div className="grow">Roo<small>The little pixel mascot that sits on the message box and reacts while you type and while a reply is written.</small></div>
+      <button type="button" className={"btn" + (on ? " on" : "")} aria-pressed={on} onClick={() => roo()?.set(!on)}>{on ? "On" : "Off"}</button>
+    </div>
+  );
+}
+
 export function SettingsDialog() {
   const backends = useStore((s) => s.backends);
   const configFile = useStore((s) => s.configFile);
@@ -597,6 +616,7 @@ export function SettingsDialog() {
       <div className="rows">
         <ThemeRow />
         <NotificationsRow />
+        <RooRow />
       </div>
       <div className="field-label">Help</div>
       <div className="rows">
