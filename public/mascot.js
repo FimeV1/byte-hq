@@ -384,9 +384,21 @@
     return !!document.querySelector(BUSY);
   }
 
+  // A Roo scene just landed in the chat (iframe from /roo/scene/<id>): look pleased about it.
+  var scenesSeen = -1;
+  function watchScenes() {
+    var n = document.querySelectorAll('iframe[src^="/roo/scene/"]').length;
+    if (scenesSeen >= 0 && n > scenesSeen) {
+      wake(); hop(true);
+      if (!isQuiet()) say("look", pick(["look!", "that's me!", "ta-da!", "did you see that?"]), 2400);
+    }
+    scenesSeen = n;  // the first count (old chats) only sets the baseline
+  }
+
   function tick() {
     if (!root) return;
     var now = Date.now();
+    watchScenes();
     place();
     updatePeek();
 
