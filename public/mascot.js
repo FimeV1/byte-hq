@@ -12,7 +12,6 @@
   "use strict";
   if (window.__hqRoo) return;
   window.__hqRoo = true;
-  var HIDE_KEY = "hqRooHidden";
 
   var me = document.currentScript, cfg = (me && me.dataset) || {};
   var BAR = cfg.bar || ".chat-input-row";
@@ -28,7 +27,6 @@
   function setOn(v) {
     try {
       localStorage.setItem("hqRooOff", v ? "0" : "1");
-      sessionStorage.removeItem(HIDE_KEY);
     } catch (e) {}
     if (v) start(); else stop();
     syncToggles();
@@ -179,6 +177,10 @@
   var timer = 0, idleGen = 0, hero = false, wasEmpty = null;
   var asleep = false, frame = "", bubbleKind = "", bubbleTimer = 0, tapTick = false, specialUntil = 0, special = "";
 
+  var LINES = ["hi!", "boing", "*hop*", "g'day", "👋", "hehe", "that tickles", "boing boing",
+    "I'm Roo", "pocket's empty, sorry", "ready when you are", "wheee", "again!", "hop hop",
+    "you found me", "*happy thump*", "ok ok I'm awake", "best job ever"];
+  var deck = [];
   function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
 
   function setFrame(name) {
@@ -404,7 +406,6 @@
     root = null; frame = ""; placed = ""; scanKey = ""; hero = false; busy = false; asleep = false;
   }
   function start() {
-    try { if (sessionStorage.getItem(HIDE_KEY) === "1") return; } catch (e) {}
     if (!isOn() || root || !document.body) return;
     var st = document.createElement("style");
     st.id = "hq-roo-style";
@@ -414,7 +415,7 @@
     root = document.createElement("div");
     root.id = "hq-roo";
     if (cfg.dark === "1") root.className = "dark";
-    root.innerHTML = '<div class="roo-body" title="Roo · double-click to hide"><div class="roo-sprite"></div></div>' +
+    root.innerHTML = '<div class="roo-body" title="Roo"><div class="roo-sprite"></div></div>' +
       '<div class="roo-bubble" role="status" aria-live="off"></div>' +
       '<span class="roo-z">z</span><span class="roo-z">z</span><span class="roo-z">z</span>';
     body = root.firstChild;
@@ -432,20 +433,13 @@
 
     // Clicking Roo must not take focus away from the chat box.
     body.addEventListener("mousedown", function (e) { e.preventDefault(); });
-    var clickT = 0;
+    // Every click hops and says the next line; the lines come in a shuffled order and all
+    // of them show before any repeats. (No double-click action: fast clicking used to hide it.)
     body.addEventListener("click", function () {
-      clearTimeout(clickT);
-      clickT = setTimeout(function () {
-        wake(); hop();
-        if (!busy) say("hi", pick(["hi!", "boing", "*hop*", "g'day", "👋", "hehe"]), 1400);
-      }, 230);
-    });
-    body.addEventListener("dblclick", function () {
-      clearTimeout(clickT);
-      try { sessionStorage.setItem(HIDE_KEY, "1"); } catch (e) {}
-      say("bye", "bye!", 0);
-      hop();
-      setTimeout(stop, 650);
+      wake(); hop();
+      if (busy) return;  // keep the thinking bubble while a reply is written
+      if (!deck.length) deck = LINES.slice().sort(function () { return Math.random() - 0.5; });
+      say("hi", deck.pop(), 1600);
     });
     if (listening) return;
     listening = true;
