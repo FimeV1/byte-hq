@@ -179,7 +179,13 @@
 
   var LINES = ["hi!", "boing", "*hop*", "g'day", "👋", "hehe", "that tickles", "boing boing",
     "I'm Roo", "pocket's empty, sorry", "ready when you are", "wheee", "again!", "hop hop",
-    "you found me", "*happy thump*", "ok ok I'm awake", "best job ever"];
+    "you found me", "*happy thump*", "ok ok I'm awake", "best job ever",
+    "boop", "*ear wiggle*", "I've got springs for legs", "tail check: still fabulous", "hop count: lots",
+    "still here!", "drink some water", "stretch break?", "I like your typing", "small but mighty",
+    "is it snack time", "you're doing great", "one more hop", "nap later, maybe", "pixel perfect",
+    "I'd high-five you but, paws", "*proud little bounce*", "careful, I bounce back"];
+  var THINK2 = ["still on it", "hmm…", "big one"];
+  var DONE = ["done!", "ta-da", "there you go", "✓"];
   var deck = [];
   function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
 
@@ -348,11 +354,11 @@
       busy = true; busySince = now; wake();
       say("think", '<span class="roo-dots"><i></i><i></i><i></i></span>');
     } else if (b && busy && now - busySince > 25000 && bubbleKind === "think") {
-      say("think2", pick(["still on it", "hmm…", "big one"]) + ' <span class="roo-dots"><i></i><i></i><i></i></span>');
+      say("think2", pick(THINK2) + ' <span class="roo-dots"><i></i><i></i><i></i></span>');
     } else if (!b && busy) {
       busy = false; lastActive = now;
       hop(true);
-      say("done", pick(["done!", "ta-da", "there you go", "✓"]), 1800);
+      say("done", pick(DONE), 1800);
     }
 
     var idleFor = now - lastActive;
