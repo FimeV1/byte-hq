@@ -150,6 +150,7 @@
     "transition:transform .25s ease,clip-path .25s ease;transform-origin:50% 100%}" +
     "#hq-roo.flip .roo-sprite{transform:scaleX(-1)}" +
     "#hq-roo .roo-sprite{width:100%;height:100%;transform-origin:50% 100%}" +
+    "#hq-roo .roo-sprite svg{width:100%;height:100%}" +
     "#hq-roo.peek .roo-body{transform:translateY(" + (H - 12) + "px);clip-path:inset(0 0 " + (H - 12) + "px 0)}" +
     "#hq-roo.noclick .roo-body{pointer-events:none}" +
     "#hq-roo.hop .roo-sprite{animation:roo-hop .45s ease-out}" +
@@ -185,10 +186,14 @@
     "[data-theme=light] #hq-roo.dark .roo-bubble,[data-theme=light] #hq-roo.dark .roo-bubble:after{background:#fff;color:#0d3b30}" +
     "[data-theme=light] #hq-roo.dark .roo-z{color:#13785f}" +
     "#hq-roo.blocked .roo-z,#hq-roo.peek .roo-z{display:none}" +
-    "#hq-roo.glide{transition:transform .45s ease}" +
-    "#hq-roo.hero{will-change:auto}" +
-    "#hq-roo.hero .roo-bubble{right:auto;left:" + (W + 1) + "px;bottom:" + (H - 15) + "px;font-size:6.5px;" +
-    "padding:1.5px 4px;border-width:1px;border-radius:5px;box-shadow:0 1px 4px rgba(0,0,0,.15)}" +
+    "#hq-roo.glide{transition:transform .45s ease,width .45s ease,height .45s ease}" +
+    "#hq-roo.hero{width:" + 2 * W + "px;height:" + 2 * H + "px}" +
+    "#hq-roo.hero .roo-dots i{width:6px;height:6px;margin:0 3px}" +
+    "#hq-roo.hero.hop .roo-sprite,#hq-roo.hero.bounce .roo-sprite{animation-name:roo-hop2}" +
+    "@keyframes roo-hop2{0%{transform:translateY(0) scaleY(1)}15%{transform:translateY(0) scaleY(.86)}" +
+    "45%{transform:translateY(-24px) scaleY(1.05)}75%{transform:translateY(0) scaleY(.92)}100%{transform:none}}" +
+    "#hq-roo.hero .roo-bubble{right:auto;left:" + (2 * W + 2) + "px;bottom:" + (2 * H - 30) + "px;font-size:13px;" +
+    "padding:3px 8px;border-width:2px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.15)}" +
     "#hq-roo.hero .roo-bubble:after{display:none}" +
     "#hq-roo .roo-mute{position:absolute;top:-7px;right:-3px;width:17px;height:17px;padding:0;" +
     "display:flex;align-items:center;justify-content:center;border-radius:50%;cursor:pointer;" +
@@ -197,10 +202,10 @@
     "transition:opacity .15s ease}" +
     "#hq-roo:hover .roo-mute,#hq-roo.show-mute .roo-mute{opacity:1;pointer-events:auto}" +
     "#hq-roo.peek .roo-mute,#hq-roo.noclick .roo-mute{display:none}" +
-    "#hq-roo.hero .roo-mute{transform:scale(.6);top:-4px;right:0}" +
+    "#hq-roo.hero .roo-mute{transform:scale(1.2);top:-8px;right:0}" +
     "[data-theme=dark] #hq-roo .roo-mute,#hq-roo.dark .roo-mute{background:#14201c}" +
     "[data-theme=light] #hq-roo.dark .roo-mute{background:#fff}" +
-    "#hq-roo.hero.hero-up .roo-bubble{left:50%;bottom:" + (H + 1) + "px;transform:translateX(-50%)}" +
+    "#hq-roo.hero.hero-up .roo-bubble{left:50%;bottom:" + (2 * H + 2) + "px;transform:translateX(-50%)}" +
     "@media (prefers-reduced-motion:reduce){#hq-roo *{animation:none!important;transition:none!important}}" +
     "@media print{#hq-roo{display:none}}";
 
@@ -368,7 +373,7 @@
     if (pk === placed) return;
     placed = pk;
     root.style.display = show ? "" : "none";
-    root.style.transform = "translate(" + Math.round(x) + "px," + Math.round(y) + "px)" + (hero ? " scale(2)" : "");
+    root.style.transform = "translate(" + Math.round(x) + "px," + Math.round(y) + "px)";
   }
 
   // Duck while reading older messages, so it never hides a line you scrolled to.
