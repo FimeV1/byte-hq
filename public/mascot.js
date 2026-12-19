@@ -186,6 +186,7 @@
     "[data-theme=light] #hq-roo.dark .roo-z{color:#13785f}" +
     "#hq-roo.blocked .roo-z,#hq-roo.peek .roo-z{display:none}" +
     "#hq-roo.glide{transition:transform .45s ease}" +
+    "#hq-roo.hero{will-change:auto}" +
     "#hq-roo.hero .roo-bubble{right:auto;left:" + (W + 1) + "px;bottom:" + (H - 15) + "px;font-size:6.5px;" +
     "padding:1.5px 4px;border-width:1px;border-radius:5px;box-shadow:0 1px 4px rgba(0,0,0,.15)}" +
     "#hq-roo.hero .roo-bubble:after{display:none}" +
