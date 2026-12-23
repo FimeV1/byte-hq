@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Faster review rounds.** Every finding is labelled [BLOCKER] or [MINOR], and a [BLOCKER] must say how it breaks
+  (`Breaks when:`, optionally a `Check:` command), otherwise HQ shows it as minor. The fix message asks the model to run
+  each check first and only fix what really fails, with the proof quoted. The reviewer sees the shell commands the work
+  ran and their output. The review after a fix round is a short **fix check** of the earlier blockers only.
+- **The reviewer is never the model that did the work** when both Auto models are set up: a model shares its own blind
+  spots and favours its own output. With only one Auto model, it still reviews its own work (the log says so).
 - **Re-reviews see earlier rounds:** a chat's next review is shown the last two review rounds and the worker's answers,
   so a point the worker already settled with a test or a live request isn't raised again unless the change touches it.
 - **Background button** on a running shell command in the chat: moves the command to the background (OpenCode's

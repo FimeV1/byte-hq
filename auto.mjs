@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { commitLine } from "./copies.mjs";
+import { fixPrompt, gateReview, isFixRound } from "./src/reviewGate.mjs";
 
 /**
  * Shrink a picture to 1600 px on its long side (JPEG) before a vision model reads it: a full-size phone screenshot
@@ -260,13 +261,34 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     return out.join("\n\n");
   }
 
-  function reviewPrompt(request, files, forCopy = false, earlier = []) {
+  function reviewPrompt(request, files, forCopy = false, earlier = [], evidence = "", confirm = "") {
     let diff = files.map((f) => `### ${f.file} (+${f.additions} -${f.deletions}, ${f.status})\n${f.patch}`).join("\n\n");
     if (diff.length > 60000) diff = diff.slice(0, 60000) + "\n\n[diff cut at 60,000 characters]";
     const guard = guardChecklist(files);
+    // Fix check: the review after a fix round only checks the blockers that round was about. Full re-reviews kept
+    // finding new things to call blockers, so every fix round led to another one.
+    if (confirm) {
+      return [
+        "You are checking a fix that another assistant made. An earlier review found the problems below, and the assistant",
+        "was asked to fix the real ones. You have not seen its conversation, only the problems, its diff and what it ran.", "",
+        "The problems the earlier review raised:", '"""', confirm.slice(0, 6000), '"""', "", "The fix (unified diff):", "```diff", diff, "```", "",
+        ...(evidence ? ["What the assistant ran while fixing (real tool output, not its claims):", evidence, ""] : []),
+        "You can read and search the project's files; you cannot change anything. Grep first, then read only the lines you need.",
+        "For each [BLOCKER] above, one finding: [FIXED] if the diff or the output above shows it's solved, or if the output shows",
+        "it never happened; otherwise [BLOCKER] with what is still broken. Don't look for new problems, except a bug this diff adds",
+        "on the normal path: report that as a [BLOCKER] too. Ignore the earlier [MINOR] points.",
+        "Every [BLOCKER] needs a line `Breaks when: <the steps or input that make it fail>`, and if a command could show it, a line",
+        "`Check: <one safe shell command>`. If you can't say how it breaks, it isn't a blocker. Under 200 words.",
+        "End with exactly one line: `VERDICT: FIX` if there is at least one [BLOCKER], otherwise `VERDICT: OK`.",
+      ].join("\n");
+    }
     return [
       "You are reviewing a code change that another assistant made. You have not seen its conversation or reasoning, only the request and the result.",
       "", `The request it was given:\n"""\n${request.slice(0, 4000)}\n"""`, "", "The change (unified diff):", "```diff", diff, "```", "",
+      ...(evidence
+        ? ["What the assistant ran while making the change (real tool output, not its claims). Don't ask for something to be",
+           "verified when this output already shows it working:", evidence, ""]
+        : []),
       "You can read and search the project's files to check surrounding code; you cannot change anything.",
       "Your context window is limited: grep first, then read only the lines you need (offset/limit), not whole large files.",
       "Report only what matters: bugs, regressions, missed cases, things that don't do what was asked, and risks for a live system.",
@@ -287,13 +309,21 @@ export function createAuto({ config, backends, log = console.log, notify = null,
            "show the evidence is wrong (file and line, or why the test didn't test it). Report what is still open or new.", ""]
         : []),
       `For each: the file and line, what is wrong, why, and the fix. Skip style nitpicks. Under ${guard ? 450 : 300} words.`,
+      // Severity: lets HQ say when nothing serious is left, and a blocker must say how it fails, so it can be run
+      // instead of argued about (src/reviewGate.mjs shows a [BLOCKER] without `Breaks when:` as [MINOR]).
+      "Start every finding with [BLOCKER] or [MINOR]. BLOCKER: breaks what the user will actually use (the normal path), loses",
+      "or corrupts data on a path that really happens, is a security or safety hole, or doesn't do what was asked. MINOR:",
+      "everything else: paths that need something else to fail first, unlikely edge cases, cleanups, docs.",
+      "Every [BLOCKER] needs a line `Breaks when: <the steps or input that make it fail>`, and if a command could show it, a",
+      "line `Check: <one safe shell command that shows the failure>`. If you can't say how it breaks, it isn't a blocker:",
+      "make it [MINOR].",
       // The copy is committed to the live project as one git commit, and the chat title is often stale by
       // then, so the reviewer — which has just read the request and the whole diff —
       // writes the commit subject.
       ...(forCopy
         ? ["Write exactly one line starting with `COMMIT: ` — at most 72 characters, in the imperative, describing what THIS change does (not the request and not the review). Plain words only: no quotes, backticks, dollar signs or trailing punctuation."]
         : []),
-      "End with exactly one line: `VERDICT: OK` if nothing needs changing, or `VERDICT: FIX` if something must be fixed.",
+      "End with exactly one line: `VERDICT: FIX` if there is at least one [BLOCKER], otherwise `VERDICT: OK` (MINOR points alone are OK).",
     ].join("\n");
   }
 
@@ -365,6 +395,54 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     return { ref: { id: m.id, providerID: m.providerID }, role, label: role === "primary" ? PRIMARY : FALLBACK, why: `the ${pick.label} review ran out of room` };
   }
 
+  /** The review a fix-round message carried (the text between "reported:" and HQ's instructions). */
+  function fixRoundFindings(t) {
+    return t.slice(t.indexOf("reported:")).replace(/^.*?reported:\s*/s, "").replace(/\n\n(Fix the real problems it found|The user wants them fixed too)[\s\S]*$/, "")
+      .replace(/^\s*(COMMIT|VERDICT):.*$/gim, "").trim();
+  }
+
+  /** A turn's real evidence for its review: the last shell commands it ran with their output, and its final message. */
+  function turnEvidence(msgs) {
+    const end = msgs.findIndex((m, i) => i > 0 && m.type === "user");
+    const turn = end > 0 ? msgs.slice(0, end) : msgs;
+    const runs = turn.filter((m) => m.type === "assistant").flatMap((m) => (m.content || []).filter((p) => p.type === "tool" && (p.name === "shell" || p.name === "bash")));
+    const shown = runs.slice(-8).map((p) => {
+      const st = p.state || {};
+      const out = (st.content || []).map((c) => c.text || "").join("\n") || st.error?.message || "";
+      return `$ ${String(st.input?.command || "").slice(0, 300)}\n${out.length > 600 ? "…" + out.slice(-600) : out}`.trim();
+    });
+    const said = lastText(turn).slice(0, 1500);
+    return [
+      shown.length ? "```\n" + shown.join("\n\n") + "\n```" : "(It ran no shell commands this turn.)",
+      said ? `Its final message (its own claims: check them):\n"""\n${said}\n"""` : "",
+    ].filter(Boolean).join("\n");
+  }
+
+  /**
+   * Never review with the model that did the work: a model shares its own blind spots and favours its own output when
+   * judging it, even when it isn't told the output is its own. If Auto's pick is the chat's model, use the other Auto
+   * model (main <-> fallback) when it is set up; with only one model, it reviews its own work (and the log says so).
+   */
+  async function otherThanWorker(b, pick, worker) {
+    if (!pick || !worker || pick.ref.providerID !== worker.providerID || pick.ref.id !== worker.id) return pick;
+    const models = (await call(b, "GET", `/model?location[directory]=${encodeURIComponent(b.chatsDir || b.home || "/")}`)).data;
+    const find = (m) => m && models.find((x) => x.providerID === m.providerID && x.id === m.modelID);
+    const role = pick.role === "primary" ? "fallback" : "primary";
+    const m = find(role === "primary" ? A.primary : A.fallback);
+    if (!m || (m.providerID === worker.providerID && m.id === worker.id)) {
+      log(`auto: ${pick.label} did this work and no other Auto model is set up, so it reviews its own work`);
+      return pick;
+    }
+    if (role === "primary") {
+      const s = await primaryState();
+      if (s.busy || (!s.up && !(await startPrimary()))) {
+        log(`auto: ${pick.label} did this work and ${PRIMARY} isn't available, so it reviews its own work`);
+        return pick;
+      }
+    }
+    return { ref: { id: m.id, providerID: m.providerID }, role, label: role === "primary" ? PRIMARY : FALLBACK, why: `${pick.label} did the work` };
+  }
+
   /** Earlier review rounds in this chat: [{review, reply}], the last 2, from the fix-round messages HQ sent (Auto or the review card). */
   async function earlierRounds(b, sid) {
     const msgs = (await call(b, "GET", `/session/${sid}/message?limit=200`)).data.reverse();
@@ -384,20 +462,26 @@ export function createAuto({ config, backends, log = console.log, notify = null,
 
   /** Review one turn's changes in a read-only child chat, with the same model choice as the work. */
   async function reviewTurn(b, ses, turnId, request, files, whole = false) {
-    let pick = await pickModel(b);
+    let pick = await otherThanWorker(b, await pickModel(b), ses.model);
     if (!pick) return log(`auto ${ses.id}: no reviewer available`), null;
     const saved = pick.role === "primary" ? await slot("save") : false;
     let fallbackBefore = pick.role === "fallback" ? await fallbackStatus() : null;
     const isCopy = !!ses.metadata?.hqCopy?.worktree;
-    const earlier = await earlierRounds(b, ses.id).catch((e) => (log(`auto ${ses.id}: earlier reviews not read: ${e.message}`), []));
+    // What the worker really ran this turn, and whether the turn was a fix round (then only a fix check).
+    const all = (await call(b, "GET", `/session/${ses.id}/message?limit=200`)).data.reverse();
+    const at = all.findIndex((m) => m.id === turnId);
+    const turnText = at >= 0 ? String(all[at].text || "") : "";
+    const confirm = isFixRound(turnText) ? fixRoundFindings(turnText) : "";
+    const evidence = at < 0 ? "" : turnEvidence(all.slice(at));
+    const earlier = confirm ? [] : await earlierRounds(b, ses.id).catch((e) => (log(`auto ${ses.id}: earlier reviews not read: ${e.message}`), []));
     if (earlier.length) log(`auto ${ses.id}: review includes ${earlier.length} earlier round(s)`);
     const runReview = async (p) => {
       const child = (await call(b, "POST", "/session", {
         location: ses.location, parentID: ses.id, model: p.ref, permissions: REVIEW_RULES,
-        title: `Review: ${request.slice(0, 60)}`, metadata: { hqReview: true, turn: turnId, label: p.label },
+        title: `${confirm ? "Fix check" : "Review"}: ${request.slice(0, 60)}`, metadata: { hqReview: true, turn: turnId, label: p.label },
       })).data;
       log(`auto ${ses.id}: reviewing with ${p.label} (${p.why})`);
-      await call(b, "POST", `/session/${child.id}/prompt`, { text: reviewPrompt(request, files, isCopy, earlier) });
+      await call(b, "POST", `/session/${child.id}/prompt`, { text: reviewPrompt(request, files, isCopy, earlier, evidence, confirm) });
       await waitIdle(b, child.id);
       return { child, msgs: (await call(b, "GET", `/session/${child.id}/message?limit=50`)).data.reverse() };
     };
@@ -447,7 +531,8 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     }
     if (saved) await slot("restore"); // the worker continues from its own cache
     await unloadFallbackIfOnlyForReview(fallbackBefore);
-    return { pick, review };
+    // A [BLOCKER] that doesn't say how it breaks counts as [MINOR] (the review card shows the same).
+    return { pick, review: gateReview(review).text };
   }
 
   const busy = new Set(); // chats Auto is reviewing right now
@@ -675,8 +760,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       }
       if (fix && rounds < MAX_FIX_ROUNDS) {
         await setMeta(b, sid, { hqFixRounds: rounds + 1 });
-        const findings = review.replace(/^.*VERDICT:.*$/im, "").trim();
-        await routeAndSend(b, sid, `${pick.label} independently reviewed your last changes and reported:\n\n${findings}\n\nFix the real problems it found. If you disagree with a point, say why instead of changing the code.`, true);
+        await routeAndSend(b, sid, fixPrompt(pick.label, review), true);
       } else if (rounds) {
         await setMeta(b, sid, { hqFixRounds: 0 });
       }
@@ -1007,6 +1091,9 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     watch,
     _reviewPrompt: reviewPrompt, // for tests
     _earlierRounds: earlierRounds, // for tests
+    _turnEvidence: turnEvidence, // for tests
+    _fixRoundFindings: fixRoundFindings, // for tests
+    _otherThanWorker: otherThanWorker, // for tests
 
   };
   return api;

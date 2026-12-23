@@ -4,6 +4,7 @@ import { isAuto, markReviewAsked, reviewAsked, sendPrompt, startReview, useStore
 import { buildTurns, viewTurn } from "./turns";
 import { Markdown } from "./Markdown";
 import { CopyButton } from "./Chat";
+import { fixPrompt, gateReview } from "./reviewGate.mjs";
 
 /**
  * Under a turn that changed files: ask whether to have the changes reviewed, then show the review.
@@ -22,8 +23,12 @@ export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUs
     return t ? viewTurn(t, running) : null;
   }, [reviewChat?.messages, running]);
 
+  // A [BLOCKER] without a `Breaks when:` line counts as [MINOR] (src/reviewGate.mjs); Auto gates the same way. Only once
+  // the review has finished, so a half-written finding isn't relabelled.
+  const gated = useMemo(() => (running ? { text: result?.answer || "", downgraded: 0 } : gateReview(result?.answer || "")), [result?.answer, running]);
+
   if (review) {
-    const text = result?.answer || "";
+    const text = gated.text;
     const thinking = running && !text;
     return (
       <div className="rv">
@@ -41,6 +46,11 @@ export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUs
           </div>
         )}
         {text && <Markdown className={"rv-body" + (running ? " caret" : "")} text={text.replace(/^.*VERDICT:.*$/im, "").trim()} />}
+        {!running && gated.downgraded > 0 && (
+          <div className="rv-note">
+            {gated.downgraded === 1 ? "1 point was" : `${gated.downgraded} points were`} marked as a blocker without saying how it breaks, so HQ counts {gated.downgraded === 1 ? "it" : "them"} as minor.
+          </div>
+        )}
         {result?.error && <div className="notice err">{result.error}</div>}
         {!running && text && !/VERDICT:\s*OK/i.test(text) && !(auto && /VERDICT:\s*FIX/i.test(text)) && (
           <div className="rv-btns">
@@ -48,9 +58,7 @@ export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUs
               type="button"
               className="btn primary"
               onClick={() =>
-                sendPrompt(
-                  `${review.label} independently reviewed your last changes and reported:\n\n${text}\n\nFix the real problems it found. If you disagree with a point, say why instead of changing the code.`,
-                ).catch(() => {})
+                sendPrompt(fixPrompt(review.label, text)).catch(() => {})
               }
             >
               Ask it to fix these
@@ -58,7 +66,7 @@ export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUs
           </div>
         )}
         {/* A review that passed can still list optional points (tidying, rare cases): a button for when the user wants them done. */}
-        {!running && /VERDICT:\s*OK/i.test(text) && /^\s*(\d+[.)]|[-*])\s+\S/m.test(text.replace(/^.*VERDICT:.*$/im, "")) && (
+        {!running && /VERDICT:\s*OK/i.test(text) && (/\[MINOR\]/i.test(text) || /^\s*(\d+[.)]|[-*])\s+\S/m.test(text.replace(/^.*VERDICT:.*$/im, ""))) && (
           <div className="rv-btns">
             <button
               type="button"
@@ -87,7 +95,7 @@ export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUs
         <button type="button" className="act" onClick={() => markReviewAsked(turnUserId)} aria-label="No review" title="No"><X size={15} /></button>
       </div>
       <div className="rv-note">
-        Auto's model reviews it (your main model if it's free, otherwise the fallback). It reads only your request and the diff, and can't change anything.
+        Auto's model reviews it (your main model if it's free, otherwise the fallback), but never the model that did the work when the other one is set up. It reads only your request, the diff and the commands the work ran, and can't change anything.
       </div>
       <div className="rv-btns">
         <button type="button" className="btn" onClick={() => markReviewAsked(turnUserId)}>No</button>

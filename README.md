@@ -21,7 +21,7 @@ Run one OpenCode server on each computer you want to work on, and HQ puts them a
 - **Changes go through a copy.** A project chat works in a git copy of your project. Test it, read the review, then
   apply it to the real project as one commit, or throw it away. A model's mistake never lands on its own.
 - **Auto.** HQ picks your main model when it's free and a fallback when it's busy, has a second model review every
-  change (read-only), and sends the problems it finds back for fixing.
+  change (read-only, never the model that did the work), and sends back only problems it can show break something.
 - **Any models.** Your own GPU (Ollama, LM Studio, llama.cpp, vLLM), a hosted API with a key (no GPU needed), or a
   cloud provider. Add them in **Settings › Models**; no config files to edit.
 - **Several computers, one app.** Each OpenCode server is a machine in the sidebar, with its own projects and chats.
