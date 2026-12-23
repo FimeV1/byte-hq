@@ -260,7 +260,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     return out.join("\n\n");
   }
 
-  function reviewPrompt(request, files, forCopy = false) {
+  function reviewPrompt(request, files, forCopy = false, earlier = []) {
     let diff = files.map((f) => `### ${f.file} (+${f.additions} -${f.deletions}, ${f.status})\n${f.patch}`).join("\n\n");
     if (diff.length > 60000) diff = diff.slice(0, 60000) + "\n\n[diff cut at 60,000 characters]";
     const guard = guardChecklist(files);
@@ -276,6 +276,15 @@ export function createAuto({ config, backends, log = console.log, notify = null,
            "could get around it: every relevant item below, plus any others you think of. For each, trace the code and say whether it",
            "is caught. Any case you can't rule out by reading is a FIX: ask for a real test of that case (a throwaway repo or",
            "script in an ignored folder such as dev/throwaway/) and for the fix if it fails. Known holes for this kind of code:", "", guard, ""]
+        : []),
+      // Earlier rounds: a re-review sees only the diff, so it kept raising a problem the worker had already settled with
+      // a live test. Show it the earlier findings and the worker's answers.
+      ...(earlier.length
+        ? ["", "This chat has been reviewed before. The earlier review findings and what the worker answered (oldest first):", "",
+           ...earlier.flatMap((r, i) => [`--- Round ${i + 1}: findings`, '"""', r.review, '"""', `--- Round ${i + 1}: the worker's answer`, '"""', r.reply || "(no answer)", '"""', ""]),
+           "A point the worker settled with something it ran (a test, a live request, command output) is settled: don't raise it",
+           "again just because the repo doesn't show that evidence. Raise it only if this diff changes that code again, or you can",
+           "show the evidence is wrong (file and line, or why the test didn't test it). Report what is still open or new.", ""]
         : []),
       `For each: the file and line, what is wrong, why, and the fix. Skip style nitpicks. Under ${guard ? 450 : 300} words.`,
       // The copy is committed to the live project as one git commit, and the chat title is often stale by
@@ -356,6 +365,23 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     return { ref: { id: m.id, providerID: m.providerID }, role, label: role === "primary" ? PRIMARY : FALLBACK, why: `the ${pick.label} review ran out of room` };
   }
 
+  /** Earlier review rounds in this chat: [{review, reply}], the last 2, from the fix-round messages HQ sent (Auto or the review card). */
+  async function earlierRounds(b, sid) {
+    const msgs = (await call(b, "GET", `/session/${sid}/message?limit=200`)).data.reverse();
+    const rounds = [];
+    for (let i = 0; i < msgs.length; i++) {
+      const t = msgs[i].type === "user" ? String(msgs[i].text || "") : "";
+      const at = t.indexOf("independently reviewed your last changes");
+      if (at < 0) continue;
+      let j = i + 1;
+      while (j < msgs.length && !(msgs[j].type === "idle" && msgs[j].outcome === "succeeded")) j++;
+      const review = t.slice(at).replace(/^.*?:\s*/s, "").replace(/\n\n(Fix the real problems it found|The user wants them fixed too)[\s\S]*$/, "")
+        .replace(/^\s*(COMMIT|VERDICT):.*$/gim, "").trim(); // its own verdict/commit lines: the new reviewer must not echo them
+      rounds.push({ review: review.slice(0, 3000), reply: lastText(msgs.slice(i + 1, j)).slice(0, 3000) });
+    }
+    return rounds.slice(-2);
+  }
+
   /** Review one turn's changes in a read-only child chat, with the same model choice as the work. */
   async function reviewTurn(b, ses, turnId, request, files, whole = false) {
     let pick = await pickModel(b);
@@ -363,13 +389,15 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     const saved = pick.role === "primary" ? await slot("save") : false;
     let fallbackBefore = pick.role === "fallback" ? await fallbackStatus() : null;
     const isCopy = !!ses.metadata?.hqCopy?.worktree;
+    const earlier = await earlierRounds(b, ses.id).catch((e) => (log(`auto ${ses.id}: earlier reviews not read: ${e.message}`), []));
+    if (earlier.length) log(`auto ${ses.id}: review includes ${earlier.length} earlier round(s)`);
     const runReview = async (p) => {
       const child = (await call(b, "POST", "/session", {
         location: ses.location, parentID: ses.id, model: p.ref, permissions: REVIEW_RULES,
         title: `Review: ${request.slice(0, 60)}`, metadata: { hqReview: true, turn: turnId, label: p.label },
       })).data;
       log(`auto ${ses.id}: reviewing with ${p.label} (${p.why})`);
-      await call(b, "POST", `/session/${child.id}/prompt`, { text: reviewPrompt(request, files, isCopy) });
+      await call(b, "POST", `/session/${child.id}/prompt`, { text: reviewPrompt(request, files, isCopy, earlier) });
       await waitIdle(b, child.id);
       return { child, msgs: (await call(b, "GET", `/session/${child.id}/message?limit=50`)).data.reverse() };
     };
@@ -978,6 +1006,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     /** Start watching a machine added while HQ runs (Settings › Servers). */
     watch,
     _reviewPrompt: reviewPrompt, // for tests
+    _earlierRounds: earlierRounds, // for tests
 
   };
   return api;

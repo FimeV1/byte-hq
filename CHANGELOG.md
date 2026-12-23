@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **Re-reviews see earlier rounds:** a chat's next review is shown the last two review rounds and the worker's answers,
+  so a point the worker already settled with a test or a live request isn't raised again unless the change touches it.
 - **Background button** on a running shell command in the chat: moves the command to the background (OpenCode's
   session background endpoint), so you can keep chatting; the job shows in the Background strip and the model gets
   its result when it finishes.
