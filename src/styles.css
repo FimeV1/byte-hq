@@ -259,6 +259,11 @@ button.sb-label:hover { color: var(--text-2); }
 .tool-head code { font: 12px var(--mono); color: var(--dim); }
 .tool-head svg { flex: none; color: var(--dim); }
 .tool.err .tool-head, .tool.err .tool-head svg { color: var(--del); }
+.tool-headwrap { display: flex; align-items: center; gap: 8px; }
+.tool-headwrap .tool-head { flex: 1; min-width: 0; }
+.tool-bg { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 7px; background: var(--field); color: var(--text-2); font-size: 12px; font-weight: 500; }
+.tool-bg:hover { background: var(--hover); color: var(--text); }
+.tool-bg:disabled { opacity: 0.6; }
 .tool-body { margin: 6px 0 4px 22px; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 10px; font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); max-height: 280px; overflow: auto; }
 .tool-body .k { color: var(--muted); display: block; font-family: var(--sans); margin: 4px 0 2px; }
 .tool-body .k:first-child { margin-top: 0; }

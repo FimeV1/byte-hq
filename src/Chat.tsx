@@ -1,8 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BookmarkPlus, Check, ChevronRight, Copy, Download, LifeBuoy, MessageCircleQuestion, Pencil, Shuffle, Square, Volume2, Undo2, FilePen, FilePlus, FileText, GitBranch, Globe, LoaderCircle, RotateCw, Search, Terminal, TriangleAlert, Users, Wrench,
+  BookmarkPlus, ArrowDownToLine, Check, ChevronRight, Copy, Download, LifeBuoy, MessageCircleQuestion, Pencil, Shuffle, Square, Volume2, Undo2, FilePen, FilePlus, FileText, GitBranch, Globe, LoaderCircle, RotateCw, Search, Terminal, TriangleAlert, Users, Wrench,
 } from "lucide-react";
-import { askAnotherModel, currentSession, dismissMediaJob, editMessage, forkSession, isAuto, lastActivityAt, makeMedia, openByteHelp, sendPrompt, undoTurn, useStore, type MediaJob } from "./store";
+import { askAnotherModel, currentSession, dismissMediaJob, editMessage, forkSession, isAuto, lastActivityAt, makeMedia, openByteHelp, sendPrompt, toast, undoTurn, useStore, type MediaJob } from "./store";
+import { api } from "./api";
 import { readAloud } from "./speech";
 import type { AssistantMsg, FileDiff, Media, Model, ModelRef, Msg, Part } from "./types";
 import { buildTurns, formatDuration, formatTokens, turnUsage, viewTurn, type LogRow, type Turn } from "./turns";
@@ -97,18 +98,43 @@ function describeTool(p: ToolPart): { icon: JSX.Element; verb: string; detail: s
   }
 }
 
-const ToolRow = memo(function ToolRow({ part }: { part: ToolPart }) {
+const ToolRow = memo(function ToolRow({ part, backend, sid }: { part: ToolPart; backend?: string; sid?: string }) {
   const [open, setOpen] = useState(false);
+  const [bgPending, setBgPending] = useState(false);
   const d = describeTool(part);
   const st = part.state;
   const busy = st.status === "streaming" || st.status === "running";
+  // Shell commands can be moved to background (OpenCode's session.background endpoint).
+  const isShell = part.name === "shell" || part.name === "bash" || part.name === "execute";
+  const canBackground = st.status === "running" && isShell && backend && sid;
+
+  async function backgroundJob() {
+    if (!backend || !sid) return;
+    setBgPending(true);
+    try {
+      await api.background(backend, sid);
+      toast("Moved to background — you can keep chatting; the model gets the result when it finishes.", "ok");
+    } catch (e) {
+      toast(`Couldn't background: ${(e as Error).message}`, "error");
+    }
+    setBgPending(false);
+  }
+
   const output = st.status === "completed" ? (st.content || []).map((c) => c.text || "").join("\n") : st.status === "error" ? st.error.message : "";
   return (
     <div className={"tool" + (st.status === "error" ? " err" : "")}>
-      <button type="button" className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        {busy ? <LoaderCircle size={14} style={{ animation: "spin 0.9s linear infinite" }} /> : st.status === "error" ? <TriangleAlert size={14} /> : d.icon}
-        <span className="label">{d.verb} {d.detail && <code>{d.detail}</code>}</span>
-      </button>
+      <div className={canBackground ? "tool-headwrap" : undefined}>
+        <button type="button" className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {busy ? <LoaderCircle size={14} style={{ animation: "spin 0.9s linear infinite" }} /> : st.status === "error" ? <TriangleAlert size={14} /> : d.icon}
+          <span className="label">{d.verb} {d.detail && <code>{d.detail}</code>}</span>
+        </button>
+        {canBackground && (
+          <button type="button" className="tool-bg" onClick={backgroundJob} disabled={bgPending} title="Background this chat's running command(s)">
+            {bgPending ? <LoaderCircle size={13} style={{ animation: "spin 0.9s linear infinite" }} /> : <ArrowDownToLine size={13} />}
+            Background
+          </button>
+        )}
+      </div>
       {open && (
         <div className="tool-body">
           <span className="k">Input</span>
@@ -120,14 +146,14 @@ const ToolRow = memo(function ToolRow({ part }: { part: ToolPart }) {
   );
 });
 
-function LogView({ rows }: { rows: LogRow[] }) {
+function LogView({ rows, backend, sid }: { rows: LogRow[]; backend?: string; sid?: string }) {
   return (
     <div className="log">
       {rows.map((r) => {
         switch (r.kind) {
           case "reasoning": return <div key={r.key} className={"log-reason" + (r.live ? " caret" : "")}>{r.text.trim()}</div>;
           case "text": return <Markdown key={r.key} className="log-text" text={r.text} />;
-          case "tool": return <ToolRow key={r.key} part={r.part} />;
+          case "tool": return <ToolRow key={r.key} part={r.part} backend={backend} sid={sid} />;
           case "user": return <div key={r.key} className="log-user">{r.text}</div>;
           case "shell": return (
             <div key={r.key} className="tool">
@@ -304,7 +330,7 @@ const TurnView = memo(
             <ChevronRight size={14} />
           </button>
         )}
-        {showLog && v.log.length > 0 && <LogView rows={v.log} />}
+        {showLog && v.log.length > 0 && <LogView rows={v.log} backend={backendId} sid={openSid || undefined} />}
         {showLog && v.log.length > 0 && (
           <button
             type="button"

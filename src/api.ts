@@ -116,6 +116,8 @@ export const api = {
   /** Background jobs still running for a chat, including its subagents' (OpenCode's experimental job list). */
   jobs: async (b: string, sessionID: string) =>
     (await call<{ data: Job[] }>(oc(b, `experimental/job?sessionID=${encodeURIComponent(sessionID)}&descendants=true`))).data,
+  /** Background all active foreground tools in this session (OpenCode's session.background endpoint). */
+  background: (b: string, id: string) => call(oc(b, `session/${id}/background`), { method: "POST" }),
 
   /** Newest first from the server; returned oldest first. Follows the cursor so long chats load fully. */
   messages: async (b: string, id: string) => {

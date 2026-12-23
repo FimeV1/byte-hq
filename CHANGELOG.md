@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Background button** on a running shell command in the chat: moves the command to the background (OpenCode's
+  session background endpoint), so you can keep chatting; the job shows in the Background strip and the model gets
+  its result when it finishes.
 - **Copy chats carry on after Apply:** the next message in a chat whose copy was applied or discarded first gets a
   fresh copy of the live project (the chat keeps its history), so a second change can be tested and applied too.
   Before this, the chat was left on a folder that no longer existed, the model could make a worktree of its own,
