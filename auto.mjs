@@ -71,8 +71,26 @@ export function announcedNextStep(text) {
   if (last.includes("?")) return false;                                          // asking the user something
   if (/\b(let me know|wait for (you|your)|if you('d| would) like|want me to|shall i|should i|would you like|when you're ready|up to you|your call)\b/i.test(last)) return false;
   if (/\b(done|finished|complete[sd]?|all set|that's it|in place now|is now (live|working|fixed))\b[^.]*\.?\s*$/i.test(last)) return false;
+  // Offers that wait for the user ("pick those two and I'll…", "say so and I'll…") and promises about later ("I'll ping
+  // you when it finishes") are not a step the model forgot to take.
+  if (/\b(say so|tell me|pick|choose|send me|give me|confirm|point me)\b[^.!?]*\band (i'll|i will)\b/i.test(last)) return false;
+  if (/\bi('ll| will) (ping|tell|let|update|notify) you\b|\b(when|once) it('s| is)? (finishes|finished|done|ready|completes)\b/i.test(last)) return false;
   const tail = last.split(/(?<=[.!])\s+/).slice(-2).join(" ");                   // last two sentences
   return /\b(let me|let's|i'll|i will|i'm going to|i am going to|next,? i|now i|first,? i|going to|i need to|next step)\b/i.test(tail);
+}
+
+/**
+ * The user asked a plain question or made a remark rather than a request ("why did you do that?", "what does this
+ * agent do", "the build felt slow earlier"). An "I'll…" ending a no-tool reply to that is part of the answer, and a
+ * "Go on" nudge would only push the model into acting on something nobody asked for. Requests phrased as questions
+ * ("can you fix X?") and anything starting with an instruction still count as requests. Tests: dev/stalled_test.mjs.
+ */
+export function isRequest(text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return false;
+  if (/\b(can|could|would|will) you\b|\bplease\b|\b(i want|i'd like|i need) (you )?to\b|\blet's\b|\bgo ahead\b|\bdo it\b|\byes\b/.test(t)) return true;
+  // Starts with an instruction verb ("fix the parser", "check if the server is up", "raise it everywhere").
+  return /^(add|fix|make|check|run|build|change|update|raise|lower|set|put|remove|delete|rename|move|write|create|restart|install|test|try|find|show|list|look|open|use|switch|sync|turn|tighten|grade|rerun|compare|search|send|ship|push|deploy|merge|clean|split|edit)\b/.test(t);
 }
 
 export function createAuto({ config, backends, log = console.log, notify = null, testCopy = null, projects = () => [] }) {
@@ -695,6 +713,8 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     if (!lastUser || !lastAsst) return false;
     const parts = lastAsst.content || [];
     if (parts.some((p) => p.type === "tool")) return false;
+    // A no-tool reply to a plain question or remark is an answer, not stalled work.
+    if (!isRequest(lastUser.text)) return false;
     const text = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n").trim();
     if (!announcedNextStep(text)) return false;
     const meta = ses.metadata || {};
