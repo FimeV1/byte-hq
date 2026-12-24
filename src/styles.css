@@ -744,3 +744,17 @@ button.sb-label:hover { color: var(--text-2); }
 
 /* Settings › Auto model pickers */
 .auto-pick { width: 210px; max-width: 45%; flex: none; }
+
+/* Page tab (PagePane.tsx): a model-published page in a sandboxed iframe. */
+.pg { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pg-bar { gap: 6px; }
+.pg-pick, .pg-ver { height: 28px; min-width: 0; max-width: 42%; background: var(--bg); color: var(--text); border: 1px solid var(--border-soft); border-radius: var(--r-sm); padding: 0 6px; font: inherit; font-size: 12.5px; }
+.pg-dim { color: var(--muted); flex: none; }
+.pg-restore { height: 28px; padding: 0 10px; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-weight: 500; flex: none; }
+.pg-old { padding: 6px 12px; font-size: 12.5px; color: var(--dim); background: var(--surface); border-bottom: 1px solid var(--border-soft); }
+.pg-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+.pg-item { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; width: 100%; padding: 9px 10px; border-radius: var(--r-sm); text-align: left; color: var(--text); }
+.pg-item:hover { background: var(--hover); }
+.pg-item small { color: var(--muted); flex: none; }
+.tool-open { margin: 0 0 6px 30px; height: 26px; padding: 0 10px; border-radius: var(--r-sm); background: var(--field); color: var(--text); font-size: 12.5px; font-weight: 500; }
+.tool-open:hover { background: var(--field-hover); }

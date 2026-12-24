@@ -8,6 +8,14 @@ Read on every review, so an edit here applies at once (no restart). Set `auto.ch
 own copy. **Add a line whenever a review, a test or an incident finds a hole** (date it): models are bad at inventing
 these cases and good at following a list. Changes to `.md` and `.txt` files never trigger a section.
 
+## Pages and sandboxed model HTML
+when: pages\.mjs|PagePane|PAGE_CSP|sandbox|/hq/pages|pages-token|allow-same-origin
+- The page must stay an opaque origin: never `allow-same-origin` or `allow-top-navigation` in `PAGE_CSP` or the iframe `sandbox`. With either, a model-written page can call `/oc/…` with the user's cookie. The CSP header (not just the iframe attribute) is what protects "open in a new tab".
+- The pages token opens `/hq/pages/mcp` and nothing else; check any new route placed before the login gate.
+- A page name reaches the file system: it must still match `[a-z0-9-]` (no `..`, `/`, `%2f` after decoding).
+- Versions are never rewritten or deleted; restore and edit add a version.
+- Test with `node dev/pages_probe.mjs`: every escape line `blocked`, `origin=null`.
+
 ## Git hooks and pushes
 when: pre-push|hooks/|core\.hooksPath|git push|--no-verify
 - Every commit in the push, not just the final files: a key added in one commit and deleted in a later one is still in the history that gets pushed (2026-11-17).

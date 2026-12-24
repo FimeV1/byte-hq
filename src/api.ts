@@ -27,6 +27,9 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 // OpenCode takes `location` as a nested query object: location[directory]=/abs/path
 const loc = (directory: string) => `location[directory]=${encodeURIComponent(directory)}`;
 
+export type PageInfo = { name: string; title: string; latest: number; updated: number };
+export type PageMeta = { name: string; title: string; versions: { v: number; at: number; how: string; bytes: number }[] };
+
 export const hq = {
   config: () => call<{ name: string; backends: Backend[]; browser?: boolean; voice?: { voice: string }; login?: boolean; configFile?: string }>("/hq/config"),
   projects: () => call<Project[]>("/hq/projects"),
@@ -77,6 +80,10 @@ export const hq = {
     call<{ hostname: string; version: string; suggestHome: string }>("/hq/machines/test", { method: "POST", body: JSON.stringify(m) }),
   machineSave: (m: Partial<Machine> & { password?: string }) => call<{ id: string }>("/hq/machines/save", { method: "POST", body: JSON.stringify(m) }),
   machineRemove: (id: string) => call("/hq/machines/remove", { method: "POST", body: JSON.stringify({ id }) }),
+  pages: () => call<PageInfo[]>("/hq/pages"),
+  page: (name: string) => call<PageMeta>(`/hq/pages/${encodeURIComponent(name)}`),
+  pageRestore: (name: string, version: number) =>
+    call<{ name: string; version: number }>(`/hq/pages/${encodeURIComponent(name)}/restore`, { method: "POST", body: JSON.stringify({ version }) }),
   savePrefs: (patch: Record<string, unknown>) => call("/hq/prefs", { method: "PATCH", body: JSON.stringify(patch) }),
   saveProjects: (list: Project[]) => call<Project[]>("/hq/projects", { method: "PUT", body: JSON.stringify(list) }),
 };

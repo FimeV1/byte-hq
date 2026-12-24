@@ -55,7 +55,7 @@ export type State = {
   copyTests: Record<string, TestResult | "running">;
   /** What Auto chose for a chat's last message, e.g. "Main model · it's available". */
   autoNote: Record<string, string>;
-  ui: { sidebar: boolean; panel: false | "browser" | "changes"; modal: null | "newProject" | "settings" | "newChat" | "vault" | "models" | "machine" | "byteHelp" | "prompts" | "personal" | "gallery" | "git"; modalBackend?: string; toast?: string; toastKind?: ToastKind };
+  ui: { sidebar: boolean; panel: false | "browser" | "changes" | "page"; modal: null | "newProject" | "settings" | "newChat" | "vault" | "models" | "machine" | "byteHelp" | "prompts" | "personal" | "gallery" | "git"; modalBackend?: string; toast?: string; toastKind?: ToastKind };
   /** "Try it" results per machine (Settings › Models), and which providers HQ added there. */
   checks: Record<string, ModelChecks>;
   /** Saved prompts for the / menu (follow you between devices). */
@@ -80,6 +80,8 @@ export type State = {
   printing: { title: string; markdown: string } | null;
   /** HQ runs a shared browser the agent can drive (shown in the side pane). */
   hasBrowser: boolean;
+  /** The page the Page tab shows (pages.mjs); version null = the newest. `bump` reloads it after a model edit. */
+  page: { name: string; version: number | null; bump: number } | null;
   /** Kokoro voice for spoken replies, or null when the server has no voice set up. */
   voiceName: string | null;
   voiceOpen: boolean;
@@ -139,6 +141,7 @@ let state: State = {
   copyTests: {},
   ui: { sidebar: isPhone() ? false : saved("sidebar") ?? true, panel: false, modal: null },
   hasBrowser: false,
+  page: null,
   voiceName: null,
   voiceOpen: false,
   restoreDraft: null,
@@ -773,7 +776,11 @@ function applyEvent(backend: string, ev: Ev) {
           p.state.status === "running" ? { ...p, state: { ...p.state, metadata: { ...p.state.metadata, ...d.metadata } } } : p,
         ),
       }));
-    case "session.tool.success":
+    case "session.tool.success": {
+      // A page tool finished in the open chat: show the new version (pages.mjs ends its result with [hq-page:name@N]).
+      const tag = /\[hq-page:([a-z0-9-]+)@(\d+)\]/.exec(((d.content || []) as { text?: string }[]).map((c) => c.text || "").join("\n"));
+      if (tag && state.current?.sessionId === sid) openPage(tag[1]);
+    }
       return mapAssistant(backend, sid, mid, (m) => ({
         ...m,
         content: mapTool(m.content, d.id, (p) => ({
@@ -1486,6 +1493,9 @@ export function toggleSidebar() {
   set((s) => ({ ui: { ...s.ui, sidebar: !s.ui.sidebar } }));
   if (!isPhone()) save("sidebar", state.ui.sidebar);
 }
+/** Show a page in the side pane (version omitted = the newest, following later edits). */
+export const openPage = (name: string, version: number | null = null) =>
+  set((s) => ({ page: { name, version, bump: (s.page?.bump || 0) + 1 }, ui: { ...s.ui, panel: "page" } }));
 export const setPanel = (panel: State["ui"]["panel"]) => set((s) => ({ ui: { ...s.ui, panel } }));
 export const togglePanel = () => set((s) => ({ ui: { ...s.ui, panel: s.ui.panel ? false : s.hasBrowser ? "browser" : "changes" } }));
 export const setVoiceOpen = (voiceOpen: boolean) => set({ voiceOpen });

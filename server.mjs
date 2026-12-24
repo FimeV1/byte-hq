@@ -34,6 +34,7 @@ import { createCopies } from "./copies.mjs";
 import { createGit } from "./git.mjs";
 import { createModels } from "./models.mjs";
 import { createMachines } from "./machines.mjs";
+import { createPages, PAGE_CSP } from "./pages.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const expand = (p) => (p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : path.resolve(p));
@@ -95,6 +96,12 @@ const notifier = config.push === false ? null : createNotifier({ configDir: path
 const readProjects = () => (fs.existsSync(PROJECTS_PATH) ? JSON.parse(fs.readFileSync(PROJECTS_PATH, "utf8")) : []);
 // "Work on a copy" (copies.mjs): worktree per chat, test there, apply only when tested.
 const copies = createCopies({ backends, projects: readProjects, credit: config.credit || {}, log: stamp });
+// Pages models publish for the side pane (pages.mjs, docs/pages.md). Kept next to the config, so the dev stack has its own.
+const pages = createPages({ dir: expand(config.pagesDir || path.join(path.dirname(CONFIG_PATH), "pages")), log: stamp });
+// Token the OpenCode servers send to the pages MCP endpoint (they can't log in). Made once, like `secret`.
+const PAGES_TOKEN_PATH = path.join(path.dirname(CONFIG_PATH), "pages-token");
+if (!fs.existsSync(PAGES_TOKEN_PATH)) fs.writeFileSync(PAGES_TOKEN_PATH, crypto.randomBytes(24).toString("hex"), { mode: 0o600 });
+const PAGES_TOKEN = fs.readFileSync(PAGES_TOKEN_PATH, "utf8").trim();
 // Settings › Git: the git state of every project (git.mjs), read-only apart from the
 // user’s Refresh — and the push guard the user can install with one click.
 // The guard is the tracked hooks/pre-push.sh template; installGuard writes it into a
@@ -627,6 +634,46 @@ function sameOrigin(req) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+// ---- pages (pages.mjs) ----------------------------------------------------------------------
+async function pagesMcp(req, res) {
+  if (req.method === "GET") return send(res, 405, "", { Allow: "POST" }); // no server-sent stream
+  if (req.method === "DELETE") return send(res, 200, "");
+  if (req.method !== "POST") return send(res, 405, "");
+  let msg;
+  try { msg = JSON.parse((await readBody(req, 4 << 20)).toString("utf8")); } catch (e) {
+    return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error: " + e.message } });
+  }
+  if (Array.isArray(msg)) {
+    const out = (await Promise.all(msg.map((m) => pages.mcp(m)))).filter(Boolean);
+    return out.length ? json(res, 200, out) : send(res, 202, "");
+  }
+  const out = await pages.mcp(msg);
+  return out ? json(res, 200, out) : send(res, 202, "");
+}
+
+async function pagesRoute(req, res, p) {
+  const [, , , name, ver] = p.split("/"); // /hq/pages/<name>/<vN | restore>
+  try {
+    if (!name) return json(res, 200, pages.list(), { "Cache-Control": "no-store" });
+    if (!ver) return json(res, 200, pages.get(name), { "Cache-Control": "no-store" });
+    if (ver === "restore" && req.method === "POST") {
+      const body = JSON.parse((await readBody(req, 4096)).toString("utf8") || "{}");
+      return json(res, 200, pages.restore(name, body.version));
+    }
+    const v = /^v(\d+)$/.exec(ver)?.[1];
+    if (v && req.method === "GET") {
+      // Model-written code: the CSP sandbox gives it an opaque origin even when opened in its own tab.
+      return send(res, 200, pages.served(name, Number(v)), {
+        "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": PAGE_CSP,
+        "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "private, max-age=31536000, immutable",
+      });
+    }
+  } catch (e) {
+    return json(res, 404, { message: e.message });
+  }
+  return send(res, 404, "");
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
@@ -637,6 +684,12 @@ async function handle(req, res) {
   if (p === "/hq/logout") {
     res.writeHead(303, { Location: "/hq/login", "Set-Cookie": "hq_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" });
     return res.end();
+  }
+  // The pages MCP endpoint takes the pages token instead of a login, and nothing else does.
+  if (p === "/hq/pages/mcp") {
+    const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (!(bearer && sameString(bearer, PAGES_TOKEN)) && !authorised(req)) return json(res, 401, { message: "pages token required" });
+    return pagesMcp(req, res);
   }
   if (!authorised(req) && !(PUBLIC.has(p) && req.method === "GET")) {
     // Pages go to the login form; API calls get a plain 401 (no browser pop-up).
@@ -669,6 +722,7 @@ async function handle(req, res) {
     });
   }
   if (p.startsWith("/hq/attached/") && req.method === "GET") return serveMedia(res, p);
+  if (p === "/hq/pages" || p.startsWith("/hq/pages/")) return pagesRoute(req, res, p);
   if (p.startsWith("/hq/voice/")) return voiceRoute(req, res, p, url);
   if (p.startsWith("/hq/notes/")) return notesRoute(req, res, p);
   if (p === "/hq/health") return json(res, 200, await health());

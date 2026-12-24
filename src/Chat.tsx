@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BookmarkPlus, ArrowDownToLine, Check, ChevronRight, Copy, Download, LifeBuoy, MessageCircleQuestion, Pencil, Shuffle, Square, Volume2, Undo2, FilePen, FilePlus, FileText, GitBranch, Globe, LoaderCircle, RotateCw, Search, Terminal, TriangleAlert, Users, Wrench,
+  AppWindow, BookmarkPlus, ArrowDownToLine, Check, ChevronRight, Copy, Download, LifeBuoy, MessageCircleQuestion, Pencil, Shuffle, Square, Volume2, Undo2, FilePen, FilePlus, FileText, GitBranch, Globe, LoaderCircle, RotateCw, Search, Terminal, TriangleAlert, Users, Wrench,
 } from "lucide-react";
-import { askAnotherModel, currentSession, dismissMediaJob, editMessage, forkSession, isAuto, lastActivityAt, makeMedia, openByteHelp, sendPrompt, toast, undoTurn, useStore, type MediaJob } from "./store";
+import { askAnotherModel, openPage, currentSession, dismissMediaJob, editMessage, forkSession, isAuto, lastActivityAt, makeMedia, openByteHelp, sendPrompt, toast, undoTurn, useStore, type MediaJob } from "./store";
 import { api } from "./api";
 import { readAloud } from "./speech";
 import type { AssistantMsg, FileDiff, Media, Model, ModelRef, Msg, Part } from "./types";
@@ -68,6 +68,11 @@ function describeTool(p: ToolPart): { icon: JSX.Element; verb: string; detail: s
       if (!/^browser_/.test(name)) return { icon: <Wrench size={14} />, verb: done ? "Used" : "Using", detail: `${m[1]}.${name}` };
     } else return { icon: <Terminal size={14} />, verb: done ? "Ran a script" : "Running a script", detail: "" };
   }
+  const pg = /(?:^|_)page_(publish|edit|read)$/.exec(name)?.[1]; // pages.mjs tools, e.g. page_publish
+  if (pg) {
+    const verbs: Record<string, [string, string]> = { publish: ["Published page", "Publishing page"], edit: ["Edited page", "Editing page"], read: ["Read page", "Reading page"] };
+    return { icon: <AppWindow size={14} />, verb: verbs[pg][done ? 0 : 1], detail: str(call.title || call.name || "") };
+  }
   const b = /^browser_(.+)$/.exec(name)?.[1]; // Playwright MCP tools, e.g. browser_navigate
   if (b) {
     const what = str(call.element || call.text || call.url || call.key || "").slice(0, 120);
@@ -121,6 +126,7 @@ const ToolRow = memo(function ToolRow({ part, backend, sid }: { part: ToolPart; 
   }
 
   const output = st.status === "completed" ? (st.content || []).map((c) => c.text || "").join("\n") : st.status === "error" ? st.error.message : "";
+  const page = /\[hq-page:([a-z0-9-]+)@(\d+)\]/.exec(output); // a published or edited page (pages.mjs)
   return (
     <div className={"tool" + (st.status === "error" ? " err" : "")}>
       <div className={canBackground ? "tool-headwrap" : undefined}>
@@ -135,6 +141,7 @@ const ToolRow = memo(function ToolRow({ part, backend, sid }: { part: ToolPart; 
           </button>
         )}
       </div>
+      {page && <button type="button" className="tool-open" onClick={() => openPage(page[1], Number(page[2]))}>Open v{page[2]}</button>}
       {open && (
         <div className="tool-body">
           <span className="k">Input</span>

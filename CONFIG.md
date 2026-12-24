@@ -89,6 +89,25 @@ listens on 127.0.0.1), with your paths:
 ```
 The pane then follows the agent while it browses.
 
+## Pages (`page` MCP)
+Models can publish a single-file HTML page (a chart, a small game or tool, a mock-up) that you see in the side pane's
+**Page** tab, with every version kept and Restore. How it works and its safety rules: [docs/pages.md](docs/pages.md).
+
+HQ makes a token for it on first start: `pages-token` next to this config. Add this to each OpenCode server's config,
+with your HQ address (`127.0.0.1` when the server runs on the same computer) and the token file's path (copy the file
+to the other computer for a server that runs elsewhere):
+```jsonc
+"mcp": {
+  "page": {
+    "type": "remote", "url": "http://127.0.0.1:4110/hq/pages/mcp", "enabled": true,
+    // Plain tools, not code mode: HQ reads the tool rows to open the page.
+    "codemode": false,
+    "headers": { "Authorization": "Bearer {file:~/.config/hq-app/pages-token}" }
+  }
+}
+```
+Then restart the server. Pages are kept in `pages/` next to this config (`"pagesDir"` to change it).
+
 ## Auto (`auto`)
 HQ picks the model, reviews the work with a read-only reviewer, and sends fixes back (up to two rounds).
 With none picked, Auto uses the machine's default model. The main and fallback model can be picked in **Settings › Auto** (saved here, used from the next message; a

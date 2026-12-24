@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Pages:** models can publish a single-file HTML page (a chart, a small game, a mock-up) with `page_publish`, and
+  change it with `page_edit`. It opens in the side pane's new **Page** tab, sandboxed so it can't act as you in HQ, with
+  every version kept and **Restore**. Set up: CONFIG.md › Pages; details and safety rules: docs/pages.md.
 - **No guessed waits.** The model instructions (`models/working.md`) say to wait on the sign that a job is done,
   checked every few seconds with a limit, instead of `sleep`ing for a guessed time that usually outlasts the job.
 - **Faster review rounds.** Every finding is labelled [BLOCKER] or [MINOR], and a [BLOCKER] must say how it breaks

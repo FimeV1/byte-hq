@@ -15,3 +15,6 @@ dev/media/
 dev/throwaway/
 dev/xdg/config/opencode/opencode.json
 dev/config.dev.json.bak
+dev/pages/
+dev/pages-token
+dev/pages_probe.png

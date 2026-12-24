@@ -3,6 +3,7 @@ import { ArrowLeft, PanelLeft, PanelRight, RefreshCw, SquarePen } from "lucide-r
 import { boot, currentSession, newChat, openModal, openModels, setPanel, togglePanel, toggleSidebar, useStore } from "./store";
 import { VoiceMode } from "./VoiceMode";
 import { BrowserPane } from "./BrowserPane";
+import { PagePane } from "./PagePane";
 import { Sidebar } from "./Sidebar";
 import { EmptyChat, Thread } from "./Chat";
 import { Composer } from "./Composer";
@@ -27,6 +28,7 @@ function SidePanel({ sessionId }: { sessionId?: string }) {
         {/* Phones: the panel covers the chat, so give it an obvious way back. */}
         <button type="button" className="panel-back" onClick={() => setPanel(false)} aria-label="Back to chat"><ArrowLeft size={17} />Chat</button>
         {hasBrowser && <button type="button" className={"ptab" + (mode === "browser" ? " on" : "")} onClick={() => setPanel("browser")}>Browser</button>}
+        <button type="button" className={"ptab" + (mode === "page" ? " on" : "")} onClick={() => setPanel("page")}>Page</button>
         <button type="button" className={"ptab" + (mode === "changes" ? " on" : "")} onClick={() => setPanel("changes")}>Changes</button>
         <span className="spacer" />
         <button type="button" className="icon-btn" onClick={() => setPanel(false)} aria-label="Close panel" title="Close panel"><PanelRight size={18} /></button>
@@ -34,6 +36,7 @@ function SidePanel({ sessionId }: { sessionId?: string }) {
       {/* The browser stays mounted while hidden so its stream and tab choice survive switching tabs. */}
       {hasBrowser && <div style={{ display: mode === "browser" ? "contents" : "none" }}><BrowserPane followAgent={activity} /></div>}
       {mode === "changes" && <ChangesList sessionId={sessionId} />}
+      {mode === "page" && <PagePane />}
     </aside>
   );
 }
