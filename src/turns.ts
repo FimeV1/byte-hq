@@ -189,6 +189,26 @@ export function turnUsage(items: Msg[]): { read: number; cached: number; wrote: 
   return u;
 }
 
+/**
+ * How fast a turn's model wrote: tokens written (with thinking) over the time from each step's first written word to
+ * its last (OpenCode's `streamed`). Timing from the request would count prompt reading as writing and show a model
+ * well below its real speed. The first word is the thinking part's start; a step with no thinking part still times
+ * from the request. `readSecs` is the prompt-reading time that was left out.
+ * Steps under 0.3 s or with under 20 tokens are left out (too short to time). null when nothing could be timed.
+ */
+export function turnSpeed(items: Msg[]): { tps: number; wrote: number; secs: number; fresh: number; readSecs: number } | null {
+  let wrote = 0, ms = 0, fresh = 0, readMs = 0;
+  for (const m of items) {
+    if (m.type !== "assistant" || !m.tokens || !m.time.streamed) continue;
+    const think = m.content?.find((p) => p.type === "reasoning" && p.time?.created);
+    const first = think && think.type === "reasoning" && think.time ? Math.max(m.time.created, Math.min(think.time.created, m.time.streamed)) : m.time.created;
+    const w = m.tokens.output + m.tokens.reasoning, d = m.time.streamed - first;
+    if (w < 20 || d < 300) continue;
+    wrote += w; ms += d; fresh += m.tokens.input + m.tokens.cache.write; readMs += first - m.time.created;
+  }
+  return ms ? { tps: Math.round(wrote / (ms / 1000)), wrote, secs: ms / 1000, fresh, readSecs: readMs / 1000 } : null;
+}
+
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;

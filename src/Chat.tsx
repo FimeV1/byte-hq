@@ -6,7 +6,7 @@ import { askAnotherModel, openPage, currentSession, dismissMediaJob, editMessage
 import { api } from "./api";
 import { readAloud } from "./speech";
 import type { AssistantMsg, FileDiff, Media, Model, ModelRef, Msg, Part } from "./types";
-import { buildTurns, formatDuration, formatTokens, turnUsage, viewTurn, type LogRow, type Turn } from "./turns";
+import { buildTurns, formatDuration, formatTokens, turnUsage, turnSpeed, viewTurn, type LogRow, type Turn } from "./turns";
 import { Markdown } from "./Markdown";
 import { Brand, Popover } from "./ui";
 import { EditedFiles } from "./EditedFiles";
@@ -364,8 +364,10 @@ const TurnView = memo(
             {(() => {
               const u = turnUsage(turn.items);
               if (!u.read && !u.wrote) return null;
-              const tip = `This answer: read ${u.read.toLocaleString()} tokens${u.cached ? ` (${u.cached.toLocaleString()} from the cache)` : ""}, wrote ${u.wrote.toLocaleString()}`;
-              return <span className="answer-usage" title={tip}>{formatTokens(u.read + u.wrote)} tokens</span>;
+              const sp = turnSpeed(turn.items);
+              const tip = `This answer: read ${u.read.toLocaleString()} tokens${u.cached ? ` (${u.cached.toLocaleString()} from the cache)` : ""}, wrote ${u.wrote.toLocaleString()}`
+                + (sp ? `. Writing speed: ${sp.tps} tokens a second (${sp.wrote.toLocaleString()} tokens in ${sp.secs.toFixed(1)} s from first word to last). Reading ${sp.fresh.toLocaleString()} new prompt tokens took another ${sp.readSecs.toFixed(1)} s, not counted.` : "");
+              return <span className="answer-usage" title={tip}>{formatTokens(u.read + u.wrote)} tokens{sp ? ` · ${sp.tps} tok/s` : ""}</span>;
             })()}
             <button type="button" className="act" title="Branch into a new chat from here" aria-label="Branch into a new chat from here" onClick={() => forkSession(nextUserId)}><GitBranch size={16} /></button>
             <button type="button" className="act" title="Save lasting facts from this turn to the shared guide" aria-label="Save to guide" onClick={() => setNotes(true)}>
