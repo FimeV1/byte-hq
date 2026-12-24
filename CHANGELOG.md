@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **No guessed waits.** The model instructions (`models/working.md`) say to wait on the sign that a job is done,
+  checked every few seconds with a limit, instead of `sleep`ing for a guessed time that usually outlasts the job.
 - **Faster review rounds.** Every finding is labelled [BLOCKER] or [MINOR], and a [BLOCKER] must say how it breaks
   (`Breaks when:`, optionally a `Check:` command), otherwise HQ shows it as minor. The fix message asks the model to run
   each check first and only fix what really fails, with the proof quoted. The reviewer sees the shell commands the work
