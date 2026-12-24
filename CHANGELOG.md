@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Shared browser on demand:** Chromium starts when the agent connects or you use the Browser pane, closes after 5
+  idle minutes (`browser.idleMinutes`) and when HQ stops, instead of running (and restarting) all the time; a stopped
+  HQ no longer leaves an orphan Chromium holding memory. Updating: close a Chromium left by the old HQ once.
 - **HQ answers two kinds of permission prompt itself** (`asks.mjs`): an `external_directory` prompt from a shell
   command whose every `cd` and path really stays inside the chat's folder (links followed) is approved once; a chat
   marked **Unattended** (chat menu) gets its prompts refused at once and is told why, so it never waits for nobody.

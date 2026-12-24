@@ -74,6 +74,10 @@ HQ runs one headless Chromium that you see live in the side pane (**Browser** ta
 Chromium: `npx playwright install chromium` (or an installed Chrome). `"browser": false` turns it off;
 `{ "port": 9335, "profile": "~/.hq-app/browser-profile" }` changes where it listens (always 127.0.0.1) and keeps its
 profile. It starts logged out of everything; anything you sign in to there, the agent can use too.
+Chromium only runs while it's used: HQ listens on the port itself and starts Chromium (on port + 100) when the agent
+connects or you use the pane, closes it after `idleMinutes` (default 5) with neither, and closes it when HQ stops. The
+agent's Playwright MCP reconnects on its next call. After updating from a version without this, a Chromium left by
+the old HQ may still hold the port ("port … is in use" in the log): close it once.
 
 To let the agent drive it, add Playwright MCP to the OpenCode config **on the same computer as HQ** (the browser only
 listens on 127.0.0.1), with your paths:

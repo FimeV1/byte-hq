@@ -2,10 +2,16 @@
 // use. The agent drives it through Playwright MCP (OpenCode config: --cdp-endpoint to this port);
 // HQ shows it live in the side pane (CDP screencast) and sends the person's clicks and keys back.
 //
+// On demand: HQ itself listens on the CDP port (9335) and starts Chromium (on port+100) only when
+// something connects there (the agent's Playwright MCP) or the person uses the pane. After
+// `idleMinutes` (default 5) with no agent traffic and no pane actions it closes Chromium again, so
+// it doesn't sit in RAM. Playwright MCP reconnects on its next call.
+//
 // Routes (all behind HQ's login):
 //   GET  /hq/browser/stream?tab=<id>  SSE: "tabs" (the tab list), "frame" (JPEG + page size), "info"
 //   POST /hq/browser/action           {tab?, action: navigate|back|forward|reload|newTab|closeTab|activate|mouse|wheel|key|text, ...}
 import { spawn } from "node:child_process";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -84,38 +90,106 @@ class Cdp {
 
 export class SharedBrowser {
   constructor(opts = {}) {
-    this.port = opts.port || 9335;
+    this.port = opts.port || 9335; // the port the agent connects to (HQ's gateway)
+    this.chromePort = opts.chromePort || this.port + 100; // where Chromium itself listens
+    this.idleMs = (opts.idleMinutes ?? 5) * 60000;
     this.profile = expand(opts.profile || "~/.hq-app/browser-profile");
     this.exe = opts.executable || findChrome();
-    this.base = `http://127.0.0.1:${this.port}`;
+    this.base = `http://127.0.0.1:${this.chromePort}`;
+    this.lastUse = Date.now();
     this.pages = new Map(); // tab id -> { cdp, viewers:Set, last:frame, info }
     this.tabs = [];
     this.tabWatchers = new Set();
   }
 
+  /** Open the gateway on `port`. Chromium starts later, on first use. */
   async start() {
-    if (await this.alive()) return this.watchTabs(); // already running (e.g. after an HQ restart)
     if (!this.exe) throw new Error("no Chromium found (install one with: npx playwright install chromium)");
-    fs.mkdirSync(this.profile, { recursive: true });
-    const launch = () => {
-      this.proc = spawn(this.exe, [
-        "--headless=new", `--remote-debugging-port=${this.port}`, "--remote-debugging-address=127.0.0.1",
-        `--user-data-dir=${this.profile}`, "--no-first-run", "--no-default-browser-check", "--window-size=1280,800",
-        "--disable-features=Translate",
-        // Never touch the macOS keychain: without these Chrome asks for the login keychain
-        // password to encrypt its cookie store. This profile holds no real logins anyway.
-        "--use-mock-keychain", "--password-store=basic",
-        "about:blank",
-      ], { stdio: "ignore" });
-      this.proc.on("exit", (code) => {
-        console.log(`browser exited (${code}); restarting in 3s`);
-        setTimeout(launch, 3000);
-      });
-    };
-    launch();
-    for (let i = 0; i < 50 && !(await this.alive()); i++) await new Promise((r) => setTimeout(r, 200));
-    console.log(`browser on ${this.base} (profile ${this.profile})`);
-    this.watchTabs();
+    this.gateway = net.createServer((sock) => this.relay(sock));
+    await new Promise((resolve, reject) => {
+      this.gateway.once("error", (e) => reject(e.code === "EADDRINUSE"
+        ? new Error(`port ${this.port} is in use (a Chromium left by an older HQ? close it, or set browser.port)`) : e));
+      this.gateway.listen(this.port, "127.0.0.1", resolve);
+    });
+    console.log(`browser gateway on 127.0.0.1:${this.port} (Chromium on :${this.chromePort} when used, closes after ${this.idleMs / 60000} min idle)`);
+    if (await this.alive()) this.watchTabs(); // a Chromium left from before an HQ restart: adopt it
+    setInterval(() => this.closeIfIdle(), 30000).unref();
+    // Take Chromium down with HQ: before this, a stopped HQ (or dev server) left an orphan Chromium
+    // holding RAM for days. (No other SIGTERM/SIGINT handler in HQ, so exiting here is the default.)
+    const quit = () => { try { this.proc?.kill(); } catch { /* gone */ } process.exit(0); };
+    process.once("SIGTERM", quit);
+    process.once("SIGINT", quit);
+  }
+
+  /** One agent connection: start Chromium if needed, then pass bytes both ways. Traffic counts as use. */
+  async relay(sock) {
+    sock.pause();
+    sock.on("error", () => {});
+    this.lastUse = Date.now();
+    try {
+      await this.ensureChrome();
+    } catch (e) {
+      console.log("browser start failed:", e.message);
+      return sock.destroy();
+    }
+    const up = net.connect(this.chromePort, "127.0.0.1");
+    up.on("error", () => sock.destroy());
+    sock.on("close", () => up.destroy());
+    up.on("close", () => sock.destroy());
+    const touch = () => { this.lastUse = Date.now(); };
+    sock.on("data", touch);
+    up.on("data", touch);
+    sock.pipe(up);
+    up.pipe(sock);
+    sock.resume();
+  }
+
+  async ensureChrome() {
+    this.lastUse = Date.now();
+    if (await this.alive()) return;
+    if (!this.starting) {
+      this.starting = (async () => {
+        fs.mkdirSync(this.profile, { recursive: true });
+        this.proc = spawn(this.exe, [
+          "--headless=new", `--remote-debugging-port=${this.chromePort}`, "--remote-debugging-address=127.0.0.1",
+          `--user-data-dir=${this.profile}`, "--no-first-run", "--no-default-browser-check", "--window-size=1280,800",
+          "--disable-features=Translate",
+          // Never touch the macOS keychain: without these Chrome asks for the login keychain
+          // password to encrypt its cookie store. This profile holds no real logins anyway.
+          "--use-mock-keychain", "--password-store=basic",
+          "about:blank",
+        ], { stdio: "ignore" });
+        const proc = this.proc;
+        proc.on("exit", (code) => {
+          console.log(`browser exited (${code})`);
+          if (this.proc === proc) this.proc = null;
+        });
+        for (let i = 0; i < 50 && !(await this.alive()); i++) await new Promise((r) => setTimeout(r, 200));
+        if (!(await this.alive())) throw new Error("Chromium did not come up");
+        console.log(`browser started on ${this.base} (profile ${this.profile})`);
+        this.watchTabs();
+      })().finally(() => { this.starting = null; });
+    }
+    return this.starting;
+  }
+
+  /** Close Chromium when nobody has used it for idleMs (agent traffic or a pane action). */
+  async closeIfIdle() {
+    if (this.starting || Date.now() - this.lastUse < this.idleMs || !(await this.alive())) return;
+    console.log(`browser idle ${Math.round((Date.now() - this.lastUse) / 60000)} min: closing it`);
+    try { // works for an adopted Chromium too (no process handle)
+      const v = await (await fetch(`${this.base}/json/version`, { signal: AbortSignal.timeout(2000) })).json();
+      const c = new Cdp(v.webSocketDebuggerUrl);
+      await Promise.race([c.send("Browser.close"), new Promise((r) => setTimeout(r, 3000))]).catch(() => {});
+      c.close();
+    } catch { /* already gone */ }
+    const proc = this.proc;
+    if (proc) setTimeout(() => { if (proc.exitCode === null) proc.kill("SIGKILL"); }, 5000);
+    clearInterval(this.tabTimer);
+    this.tabTimer = null;
+    this.tabsKey = "[]";
+    this.tabs = [];
+    this.tabWatchers.forEach((w) => w([]));
   }
 
   async alive() {
@@ -199,7 +273,7 @@ export class SharedBrowser {
     const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     const tabsW = (tabs) => send("tabs", tabs.map(({ ws, ...t }) => t));
     this.tabWatchers.add(tabsW);
-    tabsW(this.tabs.length ? this.tabs : await this.listTabs().catch(() => []));
+    tabsW(this.tabs.length ? this.tabs : (await this.alive()) ? await this.listTabs().catch(() => []) : []); // never starts Chromium
     const keep = setInterval(() => res.write(": keepalive\n\n"), 15000);
     let viewer = null;
     let pageId = url.searchParams.get("tab");
@@ -227,6 +301,7 @@ export class SharedBrowser {
 
   async action(body) {
     const { action, tab } = body;
+    await this.ensureChrome(); // a pane action is use: starts Chromium if it was closed, resets the idle clock
     if (action === "newTab") {
       const r = await fetch(`${this.base}/json/new?${encodeURIComponent(body.url || "about:blank")}`, { method: "PUT" });
       return await r.json();
