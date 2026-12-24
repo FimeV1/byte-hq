@@ -650,15 +650,16 @@ export function createAuto({ config, backends, log = console.log, notify = null,
 
   /**
    * One long turn can still outgrow the model's window: Auto compacts before sending a message, not during a turn. When
-   * an Auto chat's step fails with nothing written and the previous step held over 85% of that model's context, compact
-   * and carry on, at most once per chat in 10 minutes (a chat that keeps failing for another reason is left to you).
+   * a chat's step fails with nothing written and the previous step held over 85% of that model's context (or the server
+   * says the prompt is too long), compact and carry on, at most once per chat in 10 minutes (a chat that keeps failing
+   * for another reason is left to you). Every top-level chat, Auto or not: a plain chat that overflows is stuck too.
    */
   const recovered = new Map();
   async function recoverFull(b, sid) {
     try {
       if (Date.now() - (recovered.get(sid) || 0) < 600_000) return;
       const ses = (await call(b, "GET", `/session/${sid}`)).data;
-      if (!ses.metadata?.hqAuto) return;
+      if (ses.parentID) return; // a sub-agent's chat: its parent deals with it
       const msgs = (await call(b, "GET", `/session/${sid}/message?limit=10`)).data; // newest first
       const failed = msgs.find((m) => m.type === "assistant");
       const wrote = failed?.content?.some((p) => p.type === "tool" || ((p.type === "text" || p.type === "reasoning") && p.text?.trim()));
@@ -666,7 +667,10 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       const prev = msgs.find((m) => m.type === "assistant" && m !== failed && m.tokens);
       const ctx = prev ? prev.tokens.input + (prev.tokens.cache?.read || 0) + prev.tokens.output : 0;
       const limit = await contextLimit(b, failed.model);
-      if (!limit || ctx < limit * 0.85) return;
+      // A server's "prompt is too long" (llama.cpp, vLLM, OpenAI-style context_length_exceeded) means full whatever the
+      // last count said: a step can add far more than the previous one measured.
+      const tooLong = /too long|context[_ ]length|context size|exceeds the available context/i.test(failed.error.message || "");
+      if (!tooLong && (!limit || ctx < limit * 0.85)) return;
       recovered.set(sid, Date.now());
       log(`auto ${sid}: a step failed at ${ctx} of ${limit} tokens (${failed.error.message}): compacting, then carrying on`);
       try {
@@ -674,8 +678,10 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       } catch (e) {
         return log(`auto ${sid}: ${e.message}; leaving it to you`);
       }
-      await routeAndSend(b, sid, "The chat ran out of room partway through your last step, so it was compacted. Carry on from where " +
-        "you were: check the current state (git status, the files you were changing) rather than relying on memory, and read only what you need.", true);
+      const carryOn = "The chat ran out of room partway through your last step, so it was compacted. Carry on from where " +
+        "you were: check the current state (git status, the files you were changing) rather than relying on memory, and read only what you need.";
+      if (ses.metadata?.hqAuto) await routeAndSend(b, sid, carryOn, true);
+      else await call(b, "POST", `/session/${sid}/prompt`, { text: carryOn });
     } catch (e) {
       log(`auto ${sid}: recovering a full chat failed: ${e.message}`);
     }
