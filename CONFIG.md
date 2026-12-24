@@ -209,6 +209,24 @@ A machine that isn't answering shows *can't reach \<machine\>* for its own rows 
   Normal pushes and pulls are never affected. `git push --no-verify` skips the guard; that is the user's own choice to make
   in their own terminal, and an agent must never use it.
 
+## Shell rules (OpenCode `permission.bash`)
+OpenCode's bash rules match the command text, so `>` redirects and `rm` can ask first, but code given on the command
+line writes files without any rule seeing inside it. These ask when inline code (`python -c`, `python - <<EOF`,
+`node -e`, `perl`/`ruby -e`) names a home path, and for any in-place `perl -i` / `ruby -i`. Add them to the `bash`
+block of your servers' `opencode.jsonc` (after your own rules):
+
+```jsonc
+"*python* -c*/Users/*": "ask", "*python* -c*/home/*": "ask", "*python* -c*~/*": "ask", "*python* -c*C:/Users*": "ask", "*python* -c*C:\\Users*": "ask",
+"*python* -c*expanduser*": "ask", "*python* -c*Path.home*": "ask",
+"*python*<<*/Users/*": "ask", "*python*<<*/home/*": "ask", "*python*<<*~/*": "ask", "*python*<<*expanduser*": "ask", "*python*<<*Path.home*": "ask",
+"*perl -i*": "ask", "*perl -pi*": "ask", "*perl -0pi*": "ask", "*perl -p -i*": "ask", "*perl -0777 -pi*": "ask",
+"*perl -*e*/Users/*": "ask", "*perl -*e*/home/*": "ask", "*ruby -i*": "ask", "*ruby -*e*/Users/*": "ask", "*ruby -*e*/home/*": "ask",
+"*node -e*/Users/*": "ask", "*node -e*/home/*": "ask", "*node -e*homedir*": "ask", "*node*<<*/Users/*": "ask", "*node*<<*/home/*": "ask"
+```
+
+Not caught: code that builds a home path from pieces (`os.environ["HOME"]`). Test a rule set on the dev stack with `node dev/test_rules.mjs` (cases in
+`dev/rule_cases.json`; the mock runs whatever follows `shellcmd:`).
+
 ## Optional extras
 | Key | What |
 |---|---|

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **Shell rules for inline scripts** (CONFIG.md › Shell rules): `python -c`, heredocs, `node -e` and `perl -e` that
+  name a home path ask first, and so does any `perl -i`/`ruby -i`. Tested on OpenCode with `dev/test_rules.mjs` (13 cases).
 - **No `opencode` CLI from chats:** `hq-guard` refuses the `opencode` program in any command position (any path,
   `env`/`nohup`/`npx` prefixes, `sh -c`, PowerShell), since every run leaves a hidden server running old chats; reading
   or grepping files named opencode still works. Optional `strayReaper` (CONFIG.md) stops any such server that slips through.

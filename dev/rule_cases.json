@@ -1,0 +1,15 @@
+[
+["python3 -c \"open('/Users/me/x.txt','w').write('hi')\"","ask"],
+["cd sub && .venv/bin/python -c \"import os; open(os.path.expanduser('~/x'),'w')\"","ask"],
+["python3 - <<EOF\nopen('/home/me/y','w')\nEOF","ask"],
+["perl -pi -e 's/a/b/' /Users/me/z.txt","ask"],
+["perl -i -pe 's/a/b/' notes.txt","ask"],
+["node -e \"require('fs').writeFileSync('/Users/me/w','1')\"","ask"],
+["python3 -c \"open('/Users/me/x','w')\" > /tmp/out.txt","ask"],
+["python3 -c \"print(1+1)\"","allow"],
+["python3 -c \"import json; print(json.load(open('data.json')))\"","allow"],
+["python3 tests/test_x.py --config cfg.json","allow"],
+["perl -ne 'print if /x/' file.txt","allow"],
+["ls -la","allow"],
+["echo hi > /Users/me/q","ask"]
+]

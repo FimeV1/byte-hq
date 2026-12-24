@@ -100,6 +100,12 @@ def plan(body):
         if tool_results == 1:
             return [("tool", "edit", {"path": "hello.txt", "oldString": "line two\n", "newString": "line 2 (edited)\nline 2b\n"})]
         return [("text", "Done. I created [hello.txt](hello.txt) and then edited its second line.\n\n- one file created\n- one edit applied")]
+    if last_user.startswith("shellcmd:"):
+        # Permission-rule tests (dev/test_rules.mjs): run exactly the command after "shellcmd:" (original case kept).
+        cmd = next((text_of(m) for m in reversed(msgs) if m["role"] == "user"), "").split(":", 1)[1].strip()
+        if tool_results == 0:
+            return [("tool", "shell", {"command": cmd, "description": "Rule test"})]
+        return [("text", "Ran it.")]
     if "danger" in last_user:
         if tool_results == 0:
             return [("text", "Running a cleanup command."), ("tool", "shell", {"command": "rm -rf ./nothing-here", "description": "Remove a folder"})]
