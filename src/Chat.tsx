@@ -6,6 +6,7 @@ import { askAnotherModel, openPage, currentSession, dismissMediaJob, editMessage
 import { api } from "./api";
 import { readAloud } from "./speech";
 import type { AssistantMsg, FileDiff, Media, Model, ModelRef, Msg, Part } from "./types";
+import { seenFigures, stepsOf, unverifiedReason } from "./verify";
 import { buildTurns, formatDuration, formatTokens, turnUsage, turnSpeed, viewTurn, type LogRow, type Turn } from "./turns";
 import { Markdown } from "./Markdown";
 import { Brand, Popover } from "./ui";
@@ -247,10 +248,10 @@ function ReadAloud({ id, text }: { id: string; text: string }) {
   );
 }
 
-type TurnProps = { turn: Turn; running: boolean; files?: FileDiff[]; nextUserId?: string; undone?: boolean; canUndo?: boolean; last?: boolean; askReview?: boolean };
+type TurnProps = { turn: Turn; running: boolean; files?: FileDiff[]; nextUserId?: string; undone?: boolean; canUndo?: boolean; last?: boolean; askReview?: boolean; seen?: string };
 
 const TurnView = memo(
-  function TurnView({ turn, running, files, nextUserId, undone, canUndo, last, askReview }: TurnProps) {
+  function TurnView({ turn, running, files, nextUserId, undone, canUndo, last, askReview, seen }: TurnProps) {
     const v = useMemo(() => viewTurn(turn, running), [turn, running]);
     // Closed unless the user opens it: the header already says what the model is doing right now.
     const [open, setOpen] = useState(false);
@@ -362,6 +363,11 @@ const TurnView = memo(
             {/* No steps header to name the model (a plain answer): say it here, so compared answers can be told apart. */}
             {!hasWork && usedName && <span className="answer-model" title="The model that wrote this answer">{usedName}</span>}
             {(() => {
+              // Claims the turn's own commands don't back up (src/verify.ts): a label to check it, never a block.
+              const why = turn.idle?.outcome === "succeeded" ? unverifiedReason(v.answer || "", stepsOf(turn.items), seen) : "";
+              return why ? <span className="answer-unverified" title={why + " Check it before relying on it."}>not verified</span> : null;
+            })()}
+            {(() => {
               const u = turnUsage(turn.items);
               if (!u.read && !u.wrote) return null;
               const sp = turnSpeed(turn.items);
@@ -388,7 +394,7 @@ const TurnView = memo(
   },
   // buildTurns makes new Turn objects every time; re-render only when this turn's content changed.
   (a, b) =>
-    a.running === b.running && a.files === b.files && a.nextUserId === b.nextUserId && a.turn.idle === b.turn.idle &&
+    a.running === b.running && a.seen === b.seen && a.files === b.files && a.nextUserId === b.nextUserId && a.turn.idle === b.turn.idle &&
     a.undone === b.undone && a.canUndo === b.canUndo && a.last === b.last && a.askReview === b.askReview &&
     a.turn.users.length === b.turn.users.length && a.turn.users.every((u, i) => u === b.turn.users[i]) &&
     a.turn.items.length === b.turn.items.length && a.turn.items.every((m, i) => m === b.turn.items[i]),
@@ -472,6 +478,8 @@ export function Thread({ sessionId }: { sessionId: string }) {
     return at < 0 ? [...list, ...waiting] : [...list.slice(0, at), ...waiting, ...list.slice(at)];
   }, [chat?.messages, chat?.inbox]);
   const turns = useMemo(() => buildTurns(messages), [messages]);
+  // Figures earlier turns' tools returned, so the "not verified" tag doesn't flag a number the model read (src/verify.ts).
+  const seen = useMemo(() => seenFigures(turns), [turns]);
   const jobs = useStore((s) => s.mediaJobs[sessionId] || NO_JOBS);
   const diffs = chat?.diffs || NO_FILES;
   // A copy chat applies its whole change as one commit, so the review offer stays under the last turn that
@@ -588,6 +596,7 @@ export function Thread({ sessionId }: { sessionId: string }) {
               canUndo={!running}
               last={i === turns.length - 1}
               askReview={i === (copyLive ? lastChanged : turns.length - 1)}
+              seen={seen[i]}
             />}
           </div>
         ))}

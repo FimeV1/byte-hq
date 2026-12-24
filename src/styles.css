@@ -729,6 +729,7 @@ button.sb-label:hover { color: var(--text-2); }
 .round.mic.rec { color: #fff; background: var(--del); border-color: var(--del); animation: mic-pulse 1.4s ease-in-out infinite; }
 @keyframes mic-pulse { 50% { opacity: 0.7; } }
 .answer-usage { color: var(--muted); font-size: 12px; margin-left: 6px; align-self: center; font-variant-numeric: tabular-nums; }
+.answer-unverified { color: #b7791f; font-size: 12px; margin-left: 6px; align-self: center; cursor: help; border: 1px solid currentColor; border-radius: 9px; padding: 0 7px; line-height: 17px; }
 
 /* Phone: seven buttons share ~370px. Round buttons (the picture one sits in a menu wrapper) never shrink, and the
    Chat / Agent button shows only its icons (Chat or Agent, plus the globe when it searches the web); the menu says

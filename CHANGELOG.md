@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased
+- **"not verified" tag** next to an answer that claims more than its turn checked: it says something is done or
+  working but ran nothing (or changed files after its last command), or it quotes rough figures ("~1 GB") that no
+  command in the chat printed. Hover for the reason. A label only, never a block. Tests: `dev/unverified_test.mjs`.
+- **Model switch note:** when the model changes mid-chat (the picker, or Auto's backup), the new model is told which
+  earlier replies another model wrote, so it checks their conclusions instead of building on them as its own.
+- **A chat that outgrew its context recovers**, Auto or not: a "too long" error compacts and carries on.
+- **Writing speed** (tok/s) next to an answer's token count, timed from its first word to its last.
+- **Copy chats:** starting work on the live folder instead of a copy asks first; a folder that briefly fails the git
+  check is retried before HQ gives up.
+- **Remarks aren't tasks:** the stall nudge only fires after a request, and `models/working.md` says an observation
+  or a "Is there a way to…?" question gets an answer, not a change.
 - **Pages:** models can publish a single-file HTML page (a chart, a small game, a mock-up) with `page_publish`, and
   change it with `page_edit`. It opens in the side pane's new **Page** tab, sandboxed so it can't act as you in HQ, with
   every version kept and **Restore**. Set up: CONFIG.md › Pages; details and safety rules: docs/pages.md.
