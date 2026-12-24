@@ -1214,7 +1214,13 @@ async function startCopy(): Promise<string | null> {
     if (state.draft.persona) await setSessionMeta(backend, ses.id, { hqPersona: state.draft.persona }).catch(() => {});
     return ses.id;
   } catch (e) {
-    toast(`Working directly, not on a copy: ${e instanceof Error ? e.message : e}`);
+    // Ask, never fall back silently: a toast alone was easy to miss and the chat then edited the live project.
+    // Cancel throws, so sendPrompt fails and the composer gives the text back; nothing is sent.
+    const why = e instanceof Error ? e.message : String(e);
+    if (!window.confirm(`Couldn't make a copy of this project: ${why}\n\nOK: work directly on the LIVE project instead.\nCancel: don't send (your message stays in the box, so you can try again).`)) {
+      throw new Error("not sent: the copy couldn't be made");
+    }
+    toast("Working directly on the live project, not on a copy", "info");
     return null;
   }
 }

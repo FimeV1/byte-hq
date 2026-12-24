@@ -247,10 +247,10 @@ function ReadAloud({ id, text }: { id: string; text: string }) {
   );
 }
 
-type TurnProps = { turn: Turn; running: boolean; files?: FileDiff[]; nextUserId?: string; undone?: boolean; canUndo?: boolean; last?: boolean };
+type TurnProps = { turn: Turn; running: boolean; files?: FileDiff[]; nextUserId?: string; undone?: boolean; canUndo?: boolean; last?: boolean; askReview?: boolean };
 
 const TurnView = memo(
-  function TurnView({ turn, running, files, nextUserId, undone, canUndo, last }: TurnProps) {
+  function TurnView({ turn, running, files, nextUserId, undone, canUndo, last, askReview }: TurnProps) {
     const v = useMemo(() => viewTurn(turn, running), [turn, running]);
     // Closed unless the user opens it: the header already says what the model is doing right now.
     const [open, setOpen] = useState(false);
@@ -379,7 +379,7 @@ const TurnView = memo(
           </div>
         )}
         {/* Under the answer's own buttons, so its Copy can't be mistaken for copying the review (2026-11-15). */}
-        {files && files.length > 0 && !running && !undone && turn.userId && <ReviewCard turnUserId={turn.userId} ask={!!last && !auto} />}
+        {files && files.length > 0 && !running && !undone && turn.userId && <ReviewCard turnUserId={turn.userId} ask={!!askReview && !auto} />}
         {notes && <NotesCard request={userText} view={v} files={(files || []).map((f) => f.file)} onClose={() => setNotes(false)} />}
       </div>
     );
@@ -387,7 +387,7 @@ const TurnView = memo(
   // buildTurns makes new Turn objects every time; re-render only when this turn's content changed.
   (a, b) =>
     a.running === b.running && a.files === b.files && a.nextUserId === b.nextUserId && a.turn.idle === b.turn.idle &&
-    a.undone === b.undone && a.canUndo === b.canUndo && a.last === b.last &&
+    a.undone === b.undone && a.canUndo === b.canUndo && a.last === b.last && a.askReview === b.askReview &&
     a.turn.users.length === b.turn.users.length && a.turn.users.every((u, i) => u === b.turn.users[i]) &&
     a.turn.items.length === b.turn.items.length && a.turn.items.every((m, i) => m === b.turn.items[i]),
 );
@@ -472,6 +472,17 @@ export function Thread({ sessionId }: { sessionId: string }) {
   const turns = useMemo(() => buildTurns(messages), [messages]);
   const jobs = useStore((s) => s.mediaJobs[sessionId] || NO_JOBS);
   const diffs = chat?.diffs || NO_FILES;
+  // A copy chat applies its whole change as one commit, so the review offer stays under the last turn that
+  // changed files: a newer message (even one that changes nothing) must not make it disappear.
+  const copyLive = useStore((s) => {
+    const c = currentSession(s)?.metadata?.hqCopy as { applied?: string; discarded?: boolean } | undefined;
+    return !!c && !c.applied && !c.discarded;
+  });
+  let lastChanged = -1;
+  for (let i = 0; i < turns.length; i++) {
+    const uid = turns[i].userId;
+    if (uid && (diffs[uid] || []).length > 0) lastChanged = i;
+  }
   const revertAt = useStore((s) => currentSession(s)?.revert?.messageID);
   const undoneFrom = revertAt ? turns.findIndex((t) => t.users.some((u) => u.id === revertAt) || t.items.some((m) => m.id === revertAt)) : -1;
 
@@ -574,6 +585,7 @@ export function Thread({ sessionId }: { sessionId: string }) {
               undone={undoneFrom >= 0 && i >= undoneFrom}
               canUndo={!running}
               last={i === turns.length - 1}
+              askReview={i === (copyLive ? lastChanged : turns.length - 1)}
             />}
           </div>
         ))}

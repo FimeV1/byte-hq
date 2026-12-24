@@ -8,7 +8,8 @@ import { fixPrompt, gateReview, tryItLine, tryPrompt } from "./reviewGate.mjs";
 
 /**
  * Under a turn that changed files: ask whether to have the changes reviewed, then show the review.
- * `ask` is true only for the newest finished turn, so older turns don't nag.
+ * `ask` is true only for the turn the offer belongs to: the newest finished turn, or in a copy chat the last
+ * turn that changed files (the copy is applied as one commit, so a newer message must not hide the review).
  */
 export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUserId: string; ask: boolean }) {
   const review = useStore((s) => (s.current?.sessionId ? s.chat[s.current.sessionId]?.reviews[turnUserId] : undefined));

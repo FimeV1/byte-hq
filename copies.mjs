@@ -182,7 +182,12 @@ export function createCopies({ backends, projects, credit = {}, log = console.lo
     /** Is this folder inside a git repository (so a chat in it can work on a copy)? */
     async isGit(backendId, dir) {
       const b = machine(backendId);
-      return (await run(b, dir, "git rev-parse --is-inside-work-tree", 20_000).catch(() => ({ output: "" }))).output.trim() === "true";
+      // Retry, then fail loudly: a server that's cold after idle can refuse for a moment, and swallowing that as
+      // "not git" quietly took away the chat's "On a copy" option.
+      for (let i = 0; ; i++) {
+        try { return (await run(b, dir, "git rev-parse --is-inside-work-tree", 20_000)).output.trim() === "true"; }
+        catch (e) { if (i >= 2) throw e; await new Promise((r) => setTimeout(r, 1500)); }
+      }
     },
 
     /** Make a copy of the project and a chat that works in it. */
