@@ -1,5 +1,5 @@
 // node plugins/hq-guard/test.mjs: the spacing-tolerant edit matcher and the question check.
-import { tryMatch, badQuestion } from "./server.js";
+import { tryMatch, badQuestion, opencodeCli } from "./server.js";
 let bad = 0;
 const t = (name, text, o, n, want) => {
   const m = tryMatch(text, o, n);
@@ -39,4 +39,29 @@ q("plain choice", { questions: [{ header: "Mode", question: "Should the new mode
 q("value with options", { questions: [{ header: "Context", question: "Which context size should it load with?", options: [{ label: "32K (Recommended)", description: "Small and fast to load" }, { label: "128K", description: "Long chats, more memory" }] }] }, false);
 q("free text only", { questions: [{ header: "Name", question: "What should it be called? Tell me the name you want.", options: [] }] }, false);
 q("two at once", { questions: [{ header: "Setup", question: "Which mode? And which context size?", options: [{ label: "Private", description: "x" }, { label: "Normal", description: "y" }] }] }, true);
+// opencode CLI hard line: every way of RUNNING it is blocked, mentions are not
+const oc = (cmd, want) => { const got = opencodeCli(cmd); const ok = got === want; if (!ok) bad++; console.log(ok ? "ok  " : "FAIL", "opencode-cli:", want ? "block" : "allow", cmd); };
+oc("XDG_CONFIG_HOME=$HOME/.oc/config XDG_DATA_HOME=$HOME/.oc/data timeout 60 ~/opt/opencode-2.2.7/opencode models", true);
+oc("~/opt/opencode-2.2.7/opencode models 2>&1 | head", true);
+oc("opencode", true);
+oc("opencode --version", true);
+oc("cd ~/project && opencode run 'hi'", true);
+oc("nohup /usr/local/bin/opencode serve --port 4199 &", true);
+oc("env FOO=1 opencode serve", true);
+oc("npx opencode-ai models", false); // npm package name differs; the binary itself is what starts servers
+oc("npx opencode models", true);
+oc("bash -c 'opencode models'", true);
+oc("sh -c \"XDG_DATA_HOME=x opencode run hi\"", true);
+oc("echo $(opencode models)", true);
+oc("& \"C:\\Users\\me\\.oc\\bin\\opencode.exe\" models", true);
+oc("Start-Process -FilePath opencode.exe -ArgumentList serve", true);
+oc("cmd /c opencode.cmd serve", true);
+oc("grep -n opencode ~/.oc/config/opencode/opencode.jsonc", false);
+oc("cat ~/.oc/config/opencode/opencode.jsonc", false);
+oc("ps aux | grep opencode", false);
+oc("pgrep -fl 'opencode serve'", false);
+oc("which opencode", false);
+oc("ls ~/opt/opencode-2.2.7/", false);
+oc("tail -50 ~/.oc/data/opencode/log/opencode.log", false);
+oc("git commit -m 'opencode config'", false);
 process.exit(bad ? 1 : 0);

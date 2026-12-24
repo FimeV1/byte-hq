@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **No `opencode` CLI from chats:** `hq-guard` refuses the `opencode` program in any command position (any path,
+  `env`/`nohup`/`npx` prefixes, `sh -c`, PowerShell), since every run leaves a hidden server running old chats; reading
+  or grepping files named opencode still works. Optional `strayReaper` (CONFIG.md) stops any such server that slips through.
 - **"not verified" tag** next to an answer that claims more than its turn checked: it says something is done or
   working but ran nothing (or changed files after its last command), or it quotes rough figures ("~1 GB") that no
   command in the chat printed. Hover for the reason. A label only, never a block. Tests: `dev/unverified_test.mjs`.

@@ -218,3 +218,4 @@ A machine that isn't answering shows *can't reach \<machine\>* for its own rows 
 | `vault` | Links & logins: `{ "file": "~/links.json" }` or `{ "ssh": "user@host", "path": "~/links.json" }`. File format: `{ "links": [{ "group", "name", "url", "note" }], "items": [{ "name", "url", "user", "password", "note" }] }`. Never shown to models. |
 | `credit` | Co-author line on commits applied from a copy: `{ "name": "My Assistant ({role})", "email": "…", "line": "…", "footer": "…" }`. Off by default. |
 | `health` | `{ "name": "url" }` model servers to check (shown by `/hq/health`). |
+| `strayReaper` | `{ "dataDirs": ["~/.local/share"] }`: your OpenCode servers' `XDG_DATA_HOME` dirs. Any `opencode` CLI command starts a hidden `opencode serve --service` on its data dir that outlives it and keeps running old chats; HQ stops one older than 90 s on these dirs and sends a push. Off when unset; not on Windows. (`hq-guard` already refuses the `opencode` CLI in chats.) |

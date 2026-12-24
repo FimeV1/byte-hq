@@ -36,6 +36,7 @@ import { createGit } from "./git.mjs";
 import { createModels } from "./models.mjs";
 import { createMachines } from "./machines.mjs";
 import { createPages, PAGE_CSP } from "./pages.mjs";
+import { createStrayReaper } from "./stray_oc.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const expand = (p) => (p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : path.resolve(p));
@@ -122,6 +123,9 @@ const auto = config.auto === false ? null : createAuto({
     : null,
 });
 const chatSearch = createSearch({ backends, log: (m) => console.log(m) });
+// A stray `opencode serve --service` on your OpenCode data dirs (left by any opencode CLI run) is stopped, with a push
+// (stray_oc.mjs). Off unless "strayReaper": { "dataDirs": [...] } lists them.
+createStrayReaper({ log: stamp, dataDirs: config.strayReaper?.dataDirs || [], notify: (t, b) => notifier?.send(t, b, "/", "stray-oc") ?? Promise.resolve() }).start();
 const modelSetup = createModels({ backends, configDir: path.dirname(CONFIG_PATH), log: stamp });
 const notifyWatch = notifier ? watchForNotifications({ backends, notifier, isAutoReviewed: (b, ses) => (auto ? auto.willReview(b, ses).catch(() => false) : false), outsideEdits: (b, ses) => (auto ? auto.outsideEdits(b, ses).catch(() => []) : []), log: stamp }) : null;
 // Settings › Servers: machines added there start being watched (Auto, notifications) without a restart.

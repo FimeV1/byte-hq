@@ -158,6 +158,30 @@ function badQuestion(input) {
   return null;
 }
 
+// ---- the opencode CLI: HARD LINE ------------------------------------------------------------------------
+// Any opencode CLI command (`opencode models`, `opencode run`, even `--version`) quietly starts an `opencode serve
+// --service` on the data dir it was given. Run by a chat with HQ's dirs (say, to check a config edit), that service
+// outlives the command and keeps running old chats in the background, holding the GPU, until someone finds it. So the
+// binary is refused in any command position, whatever the subcommand. Mentions are fine (grep/cat/ps/pgrep/which:
+// the word isn't the command). stray_oc.mjs in HQ is the net for anything that still gets through.
+const PRE = String.raw`(?:^|[\n;&|(\x60{]|\$\(|\b(?:sh|bash|zsh|cmd|powershell|pwsh)(?:\.exe)?\s+(?:[-/]\w+\s+)*["']?)\s*`;
+const WRAP = String.raw`(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|sudo|nohup|exec|env|command|time|timeout\s+\S+|xargs|npx|bunx|bun\s+x|pnpm\s+dlx|npm\s+exec|Start-Process(?:\s+-FilePath)?|&)\s+)*`;
+const OC_CLI = new RegExp(PRE + WRAP + String.raw`["']?(?:[^\s;&|"'()]*[\/\\])?opencode(?:\.exe|\.cmd|\.ps1)?["']?(?=$|[\s;&|)"'])`, "i");
+const opencodeCli = (cmd) => typeof cmd === "string" && OC_CLI.test(cmd);
+const OC_CLI_MSG = [
+  "HQ HARD STOP: never run the opencode program (any subcommand, any path: models, run, serve, --version, all of it).",
+  "Every opencode command starts a hidden OpenCode server on the chat database that keeps running old chats after",
+  "your command ends, in the background, until someone finds it. There is no safe form.",
+  "Do it another way:",
+  "- check a config edit: the servers hot-reload opencode.jsonc; read the OpenCode server log for errors after saving,",
+  "  and check the file parses (comments + trailing commas are fine):",
+  "  node -e \"new Function('return '+require('fs').readFileSync('PATH/opencode.jsonc','utf8'))(); console.log('parses')\"",
+  "- check a model works: curl its endpoint directly (POST <base>/v1/chat/completions with a 1-line prompt, max_tokens 5)",
+  "- see what models HQ offers: read the provider blocks in opencode.jsonc",
+  "- start/stop/restart an OpenCode server, or anything you can't check another way: stop and ask the user.",
+  "Do not look for a way round this (aliases, copies of the binary, scripts that call it). Carry on with the rest of the task.",
+].join("\n");
+
 export default {
   id: "hq-guard",
   setup(api) {
@@ -167,6 +191,13 @@ export default {
     api.tool.hook("execute.before", (t) => {
       const sid = t.sessionID;
       const tool = t.tool;
+
+      // Before everything else: no tool that runs a command may start the opencode CLI (see OC_CLI_MSG).
+      const runs = [t.input?.command, t.input?.cmd, t.input?.script];
+      if (runs.some(opencodeCli)) {
+        log(`BLOCK-OPENCODE-CLI ${tool} session=${sid} ${String(runs.find(opencodeCli)).slice(0, 200)}`);
+        throw new Error(OC_CLI_MSG);
+      }
 
       if (tool === "question") {
         const why = badQuestion(t.input);
@@ -272,4 +303,4 @@ export default {
     } catch (e) { log(`session.hook unavailable: ${e}`); }
   },
 };
-export { tryMatch, badQuestion };  // for tests (test.mjs)
+export { tryMatch, badQuestion, opencodeCli };  // for tests (test.mjs)
