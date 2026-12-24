@@ -24,7 +24,10 @@ export function gateReview(text) {
   if (!marks.some((m) => m[1].toUpperCase() === "BLOCKER")) return { text: src, downgraded: 0 };
   let out = "", at = 0, downgraded = 0;
   marks.forEach((m, i) => {
-    const end = i + 1 < marks.length ? marks[i + 1].index : src.length;
+    // A blocker's text runs to the next [BLOCKER] or [MINOR]: a [FIXED] item in between doesn't end it (a fix check
+    // wrote its blocker, then a [FIXED] item, then the blocker's `Breaks when:` line).
+    const next = marks.slice(i + 1).find((x) => x[1].toUpperCase() !== "FIXED");
+    const end = next ? next.index : src.length;
     const chunk = src.slice(m.index, end).replace(/^\s*VERDICT:.*$/im, "");
     out += src.slice(at, m.index);
     // "Breaks when: n/a" (or none, unknown) is no way to break.
@@ -37,6 +40,23 @@ export function gateReview(text) {
   out += src.slice(at);
   if (!/\[BLOCKER\]/i.test(out)) out = out.replace(/VERDICT:\s*FIX/i, "VERDICT: OK");
   return { text: out, downgraded };
+}
+
+export function tryItLine(review) {
+  return (/^\W*try it\W{0,4}:\s*(.+)$/im.exec(String(review || ""))?.[1] || "").trim();
+}
+
+/**
+ * The "try it for real" message: the review found nothing to fix but the change was never run on its normal path.
+ * Same intro as a fix round, so the next review is a fix check and earlierRounds reads it.
+ */
+export function tryPrompt(label, review) {
+  const findings = String(review || "").replace(/^\s*VERDICT:.*$/gim, "").trim();
+  return `${label} ${FIX_INTRO}\n\n${findings}\n\n` +
+    `Fix every [BLOCKER] that really fails (there may be none). The review says the change hasn't been run for real yet: ` +
+    `do this test now and quote what you ran and what came back: ${tryItLine(review)}\n` +
+    "If it works, change nothing and say so. If it fails, fix the cause and run the test again. " +
+    "Leave [MINOR] points alone unless the fix is a line or two.";
 }
 
 /** The fix-round message (Auto and the review card). The review comes first, then "Fix the real problems it found". */

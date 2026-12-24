@@ -15,7 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { commitLine } from "./copies.mjs";
-import { fixPrompt, gateReview, isFixRound } from "./src/reviewGate.mjs";
+import { fixPrompt, gateReview, isFixRound, tryItLine, tryPrompt } from "./src/reviewGate.mjs";
 
 /**
  * Shrink a picture to 1600 px on its long side (JPEG) before a vision model reads it: a full-size phone screenshot
@@ -261,7 +261,52 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     return out.join("\n\n");
   }
 
-  function reviewPrompt(request, files, forCopy = false, earlier = [], evidence = "", confirm = "") {
+  /**
+   * The changed files as they are now, for the review prompt: a code file of up to 400 lines whole, a longer one as
+   * 60 lines either side of each change (merged), with line numbers. Docs and data files are left out (the diff shows
+   * them). At most 40,000 characters in all; a file that can't be read is skipped. Read through OpenCode
+   * (`/api/fs/read`), so it works on every machine.
+   */
+  async function reviewContext(b, dir, files, max = 40_000) {
+    if (!dir) return "";
+    const auth = b.user ? { authorization: "Basic " + Buffer.from(`${b.user}:${b.password}`).toString("base64") } : {};
+    const out = [];
+    let used = 0;
+    for (const f of files) {
+      if (used >= max) break;
+      if (f.status === "deleted" || /\.(md|txt|json|lock|csv|svg|css)$/i.test(f.file) || /(^|\/)(dist|node_modules)\//.test(f.file)) continue;
+      const rel = String(f.file).replace(/^\/+/, "");
+      const r = await fetch(`${b.url.replace(/\/$/, "")}/api/fs/read/${rel.split("/").map(encodeURIComponent).join("/")}?location[directory]=${encodeURIComponent(dir)}`,
+        { headers: auth, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      if (!r?.ok) continue;
+      const lines = (await r.text()).split("\n");
+      let ranges = [[1, lines.length]];
+      if (lines.length > 400) {
+        ranges = [];
+        for (const m of String(f.patch || "").matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
+          const s = Math.max(1, +m[1] - 60), e = Math.min(lines.length, +m[1] + +(m[2] ?? 1) + 60);
+          if (ranges.length && s <= ranges[ranges.length - 1][1] + 1) ranges[ranges.length - 1][1] = Math.max(ranges[ranges.length - 1][1], e);
+          else ranges.push([s, e]);
+        }
+        if (!ranges.length) continue;
+      }
+      const w = String(lines.length).length;
+      let text = `### ${rel} (${lines.length} lines${lines.length > 400 ? ", around the changes" : ""})\n` +
+        ranges.map(([s, e]) => lines.slice(s - 1, e).map((l, i) => `${String(s + i).padStart(w)}| ${l}`).join("\n")).join("\n…\n");
+      if (used + text.length > max) text = text.slice(0, max - used) + "\n[cut: the rest is too long for the prompt]";
+      used += text.length;
+      out.push("```\n" + text + "\n```");
+    }
+    return out.join("\n\n");
+  }
+
+  function reviewPrompt(request, files, forCopy = false, earlier = [], evidence = "", confirm = "", context = "") {
+    // The changed code up front: a reviewer that read files one at a time took 8-15 steps; with the code in the
+    // prompt it can answer in one or two. See reviewContext.
+    const ctx = context
+      ? ["The changed files as they are now, with line numbers (the whole file when it's short, otherwise the code around each",
+         "change). Use this instead of reading these files again; read other files only when you need them.", context, ""]
+      : [];
     let diff = files.map((f) => `### ${f.file} (+${f.additions} -${f.deletions}, ${f.status})\n${f.patch}`).join("\n\n");
     if (diff.length > 60000) diff = diff.slice(0, 60000) + "\n\n[diff cut at 60,000 characters]";
     const guard = guardChecklist(files);
@@ -272,6 +317,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
         "You are checking a fix that another assistant made. An earlier review found the problems below, and the assistant",
         "was asked to fix the real ones. You have not seen its conversation, only the problems, its diff and what it ran.", "",
         "The problems the earlier review raised:", '"""', confirm.slice(0, 6000), '"""', "", "The fix (unified diff):", "```diff", diff, "```", "",
+        ...ctx,
         ...(evidence ? ["What the assistant ran while fixing (real tool output, not its claims):", evidence, ""] : []),
         "You can read and search the project's files; you cannot change anything. Grep first, then read only the lines you need.",
         "For each [BLOCKER] above, one finding: [FIXED] if the diff or the output above shows it's solved, or if the output shows",
@@ -285,6 +331,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     return [
       "You are reviewing a code change that another assistant made. You have not seen its conversation or reasoning, only the request and the result.",
       "", `The request it was given:\n"""\n${request.slice(0, 4000)}\n"""`, "", "The change (unified diff):", "```diff", diff, "```", "",
+      ...ctx,
       ...(evidence
         ? ["What the assistant ran while making the change (real tool output, not its claims). Don't ask for something to be",
            "verified when this output already shows it working:", evidence, ""]
@@ -323,6 +370,11 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       ...(forCopy
         ? ["Write exactly one line starting with `COMMIT: ` — at most 72 characters, in the imperative, describing what THIS change does (not the request and not the review). Plain words only: no quotes, backticks, dollar signs or trailing punctuation."]
         : []),
+      // Try it: with the worker's commands shown, a reviewer took "the endpoint exists in the binary" as proof that a
+      // feature worked. Ask for the one real test instead.
+      "If what the assistant ran doesn't show the change working on its normal path (only type checks, greps, builds or",
+      "reading), add one line before the verdict: `Try it: <the one real test, by hand or by command, that would show it works>`.",
+      "Leave it out when the output above already shows a real run of the change.",
       "End with exactly one line: `VERDICT: FIX` if there is at least one [BLOCKER], otherwise `VERDICT: OK` (MINOR points alone are OK).",
     ].join("\n");
   }
@@ -475,13 +527,15 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     const evidence = at < 0 ? "" : turnEvidence(all.slice(at));
     const earlier = confirm ? [] : await earlierRounds(b, ses.id).catch((e) => (log(`auto ${ses.id}: earlier reviews not read: ${e.message}`), []));
     if (earlier.length) log(`auto ${ses.id}: review includes ${earlier.length} earlier round(s)`);
+    const context = await reviewContext(b, ses.location?.directory, files, confirm ? 20_000 : 40_000)
+      .catch((e) => (log(`auto ${ses.id}: changed files not read for the review: ${e.message}`), ""));
     const runReview = async (p) => {
       const child = (await call(b, "POST", "/session", {
         location: ses.location, parentID: ses.id, model: p.ref, permissions: REVIEW_RULES,
         title: `${confirm ? "Fix check" : "Review"}: ${request.slice(0, 60)}`, metadata: { hqReview: true, turn: turnId, label: p.label },
       })).data;
       log(`auto ${ses.id}: reviewing with ${p.label} (${p.why})`);
-      await call(b, "POST", `/session/${child.id}/prompt`, { text: reviewPrompt(request, files, isCopy, earlier, evidence, confirm) });
+      await call(b, "POST", `/session/${child.id}/prompt`, { text: reviewPrompt(request, files, isCopy, earlier, evidence, confirm, context) });
       await waitIdle(b, child.id);
       return { child, msgs: (await call(b, "GET", `/session/${child.id}/message?limit=50`)).data.reverse() };
     };
@@ -746,7 +800,8 @@ export function createAuto({ config, backends, log = console.log, notify = null,
         return;
       }
       const fix = /VERDICT:\s*FIX/i.test(review);
-      if (notify && !(fix && rounds < MAX_FIX_ROUNDS)) {
+      const tryIt = !fix && tryItLine(review); // nothing to fix, but never run for real: one round to try it
+      if (notify && !((fix || tryIt) && rounds < MAX_FIX_ROUNDS)) {
         // One notification per job, when it's really done (not between fix rounds).
         const outside = (await api.outsideEdits(b, ses).catch(() => [])).length;
         const note = outside ? ` · ${outside} file${outside > 1 ? "s" : ""} outside its folder not reviewed` : "";
@@ -754,11 +809,15 @@ export function createAuto({ config, backends, log = console.log, notify = null,
       }
       // Applied or discarded while the review ran: don't send a fix round into a copy that's gone.
       const nowCopy = (await call(b, "GET", `/session/${sid}`)).data.metadata?.hqCopy;
-      if (fix && (nowCopy?.applied || nowCopy?.discarded)) {
+      if ((fix || tryIt) && (nowCopy?.applied || nowCopy?.discarded)) {
         log(`auto ${sid}: review found problems, but the copy was already ${nowCopy.applied ? "applied" : "discarded"}; no fix round`);
         return;
       }
-      if (fix && rounds < MAX_FIX_ROUNDS) {
+      if (tryIt && rounds < MAX_FIX_ROUNDS) {
+        // Nothing to fix, but the change was never run for real: one round to try it (fix only if it fails).
+        await setMeta(b, sid, { hqFixRounds: rounds + 1 });
+        await routeAndSend(b, sid, tryPrompt(pick.label, review), true);
+      } else if (fix && rounds < MAX_FIX_ROUNDS) {
         await setMeta(b, sid, { hqFixRounds: rounds + 1 });
         await routeAndSend(b, sid, fixPrompt(pick.label, review), true);
       } else if (rounds) {
@@ -1092,6 +1151,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     _reviewPrompt: reviewPrompt, // for tests
     _earlierRounds: earlierRounds, // for tests
     _turnEvidence: turnEvidence, // for tests
+    _reviewContext: reviewContext, // for tests
     _fixRoundFindings: fixRoundFindings, // for tests
     _otherThanWorker: otherThanWorker, // for tests
 

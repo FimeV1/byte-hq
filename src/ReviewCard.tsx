@@ -4,7 +4,7 @@ import { isAuto, markReviewAsked, reviewAsked, sendPrompt, startReview, useStore
 import { buildTurns, viewTurn } from "./turns";
 import { Markdown } from "./Markdown";
 import { CopyButton } from "./Chat";
-import { fixPrompt, gateReview } from "./reviewGate.mjs";
+import { fixPrompt, gateReview, tryItLine, tryPrompt } from "./reviewGate.mjs";
 
 /**
  * Under a turn that changed files: ask whether to have the changes reviewed, then show the review.
@@ -64,6 +64,17 @@ export const ReviewCard = memo(function ReviewCard({ turnUserId, ask }: { turnUs
               Ask it to fix these
             </button>
           </div>
+        )}
+        {/* Nothing to fix, but the change was never run for real on its normal path (Auto sends this round itself). */}
+        {!running && /VERDICT:\s*OK/i.test(text) && tryItLine(text) && !auto && (
+          <>
+            <div className="rv-note">Not tried for real yet: {tryItLine(text)}</div>
+            <div className="rv-btns">
+              <button type="button" className="btn primary" onClick={() => sendPrompt(tryPrompt(review.label, text)).catch(() => {})}>
+                Ask it to try it for real
+              </button>
+            </div>
+          </>
         )}
         {/* A review that passed can still list optional points (tidying, rare cases): a button for when the user wants them done. */}
         {!running && /VERDICT:\s*OK/i.test(text) && (/\[MINOR\]/i.test(text) || /^\s*(\d+[.)]|[-*])\s+\S/m.test(text.replace(/^.*VERDICT:.*$/im, ""))) && (

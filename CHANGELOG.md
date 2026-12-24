@@ -5,6 +5,11 @@
   (`Breaks when:`, optionally a `Check:` command), otherwise HQ shows it as minor. The fix message asks the model to run
   each check first and only fix what really fails, with the proof quoted. The reviewer sees the shell commands the work
   ran and their output. The review after a fix round is a short **fix check** of the earlier blockers only.
+- **The changed code comes with the review:** the reviewer gets the changed files (whole when short, otherwise the code
+  around each change) instead of reading them one at a time, so a review takes one or two steps instead of ten.
+- **"Try it:"** when nothing the work ran shows the change working for real (only type checks, greps or builds), the
+  review names the one real test to run; the card offers to send it, and Auto spends one round on it.
+- Fixed: a `Breaks when:` written under a [FIXED] point could make HQ show a real blocker as minor.
 - **The reviewer is never the model that did the work** when both Auto models are set up: a model shares its own blind
   spots and favours its own output. With only one Auto model, it still reviews its own work (the log says so).
 - **Re-reviews see earlier rounds:** a chat's next review is shown the last two review rounds and the worker's answers,
