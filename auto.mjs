@@ -10,6 +10,7 @@
 // Runs in the HQ server (not the browser), so it keeps working when your phone is locked.
 // A chat is in Auto mode when its OpenCode session metadata has hqAuto: true.
 // For tests, config.auto.fakeState replaces the availability check with a fixed {up, busy, reason}.
+import { syncHandoff } from "./handoff.mjs";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -887,6 +888,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
     }
     await call(b, "POST", `/session/${sid}/model`, { model: pick.ref });
     if (!isFix) await setMeta(b, sid, { hqAuto: true, hqFixRounds: 0, hqAutoRequest: text.slice(0, 4000) });
+    await syncHandoff(b, sid, log); // the new model is told earlier replies were another model's (handoff.mjs)
     await call(b, "POST", `/session/${sid}/prompt`, { text, ...(files?.length ? { files } : {}) });
     return pick;
   }

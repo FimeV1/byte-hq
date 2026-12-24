@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { SharedBrowser } from "./browser.mjs";
 import { createAuto } from "./auto.mjs";
+import { syncHandoff } from "./handoff.mjs";
 import { createNotifier, watchForNotifications } from "./notify.mjs";
 import { createSearch } from "./search.mjs";
 import { createCopies } from "./copies.mjs";
@@ -703,6 +704,8 @@ async function handle(req, res) {
   // A copy chat carrying on after Apply/Discard gets a new copy first (copies.renew; its old folder is gone).
   const pm = req.method === "POST" && /^\/oc\/([^/]+)\/api\/session\/([^/]+)\/prompt$/.exec(p);
   if (pm && backends.get(pm[1])) await copies.renew(pm[1], pm[2]).catch((e) => stamp(`copy renew: ${e.message}`));
+  // Another model wrote earlier replies? Tell the one about to answer (handoff.mjs; Auto calls it itself).
+  if (pm && backends.get(pm[1])) await syncHandoff(backends.get(pm[1]), pm[2], stamp);
   if (p.startsWith("/oc/")) {
     const [, , id, ...rest] = p.split("/");
     const backend = backends.get(id);
