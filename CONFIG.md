@@ -224,7 +224,19 @@ block of your servers' `opencode.jsonc` (after your own rules):
 "*node -e*/Users/*": "ask", "*node -e*/home/*": "ask", "*node -e*homedir*": "ask", "*node*<<*/Users/*": "ask", "*node*<<*/home/*": "ask"
 ```
 
-Not caught: code that builds a home path from pieces (`os.environ["HOME"]`). Test a rule set on the dev stack with `node dev/test_rules.mjs` (cases in
+Not caught: code that builds a home path from pieces (`os.environ["HOME"]`).
+
+Folders outside the chat's own are a separate OpenCode permission, `external_directory`. With
+`"external_directory": { "*": "ask", "/tmp/*": "allow" }` (next to `bash`, not inside it), HQ answers two kinds of
+prompt itself (`asks.mjs`): OpenCode judges a command's folders by their text, so a path that only looks outside (a
+link that leads back into the project; in some OpenCode versions, any `cd ..` after an earlier `cd`) still asks. HQ
+follows the command's `cd` steps and paths (symlinks resolved) and approves that prompt once when all of them stay
+inside the chat's folder. Anything it can't follow (variables, `~`,
+`cd -`, a `cd` in a pipe or subshell) waits for you. A chat marked **Unattended** (chat menu) gets its prompts refused at
+once and is told why, so it carries on instead of waiting for nobody. Tests: `node dev/asks_test.mjs` (add `live` on
+the dev stack).
+
+Test a rule set on the dev stack with `node dev/test_rules.mjs` (cases in
 `dev/rule_cases.json`; the mock runs whatever follows `shellcmd:`).
 
 ## Optional extras

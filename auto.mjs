@@ -11,6 +11,7 @@
 // A chat is in Auto mode when its OpenCode session metadata has hqAuto: true.
 // For tests, config.auto.fakeState replaces the availability check with a fixed {up, busy, reason}.
 import { syncHandoff } from "./handoff.mjs";
+import { createAsks } from "./asks.mjs";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -656,6 +657,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
    * for another reason is left to you). Every top-level chat, Auto or not: a plain chat that overflows is stuck too.
    */
   const recovered = new Map();
+  const asks = createAsks({ call, log }); // permission prompts HQ answers itself (asks.mjs)
   async function recoverFull(b, sid) {
     try {
       if (Date.now() - (recovered.get(sid) || 0) < 600_000) return;
@@ -917,6 +919,7 @@ export function createAuto({ config, backends, log = console.log, notify = null,
               const ev = JSON.parse(line.slice(5));
               if (ev.type === "session.execution.succeeded") afterTurn(b, ev.data.sessionID);
               else if (ev.type === "session.execution.failed") recoverFull(b, ev.data.sessionID);
+              else if (ev.type === "permission.asked") asks.onAsk(b, ev.data).catch((e) => log(`asks: ${e.message}`));
             } catch { /* not JSON */ }
           }
         }

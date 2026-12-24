@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **HQ answers two kinds of permission prompt itself** (`asks.mjs`): an `external_directory` prompt from a shell
+  command whose every `cd` and path really stays inside the chat's folder (links followed) is approved once; a chat
+  marked **Unattended** (chat menu) gets its prompts refused at once and is told why, so it never waits for nobody.
+  CONFIG.md › Shell rules.
 - **Shell rules for inline scripts** (CONFIG.md › Shell rules): `python -c`, heredocs, `node -e` and `perl -e` that
   name a home path ask first, and so does any `perl -i`/`ruby -i`. Tested on OpenCode with `dev/test_rules.mjs` (13 cases).
 - **No `opencode` CLI from chats:** `hq-guard` refuses the `opencode` program in any command position (any path,

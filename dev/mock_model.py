@@ -106,6 +106,11 @@ def plan(body):
         if tool_results == 0:
             return [("tool", "shell", {"command": cmd, "description": "Rule test"})]
         return [("text", "Ran it.")]
+    # asks.mjs: "outsideask" really reads outside (left for the user, or refused in an Unattended chat).
+    if "outsideask" in last_user and "shell" in tools:
+        if tool_results == 0:
+            return [("tool", "shell", {"command": "cd /usr/share && ls", "description": "Look outside"})]
+        return [("text", "DONE: looked outside")]
     if "danger" in last_user:
         if tool_results == 0:
             return [("text", "Running a cleanup command."), ("tool", "shell", {"command": "rm -rf ./nothing-here", "description": "Remove a folder"})]

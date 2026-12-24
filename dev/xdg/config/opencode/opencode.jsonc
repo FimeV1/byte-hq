@@ -22,5 +22,7 @@
     "*perl -i*": "ask", "*perl -pi*": "ask", "*perl -0pi*": "ask", "*perl -p -i*": "ask", "*perl -0777 -pi*": "ask",
     "*perl -*e*/Users/*": "ask", "*perl -*e*/home/*": "ask", "*ruby -i*": "ask", "*ruby -*e*/Users/*": "ask", "*ruby -*e*/home/*": "ask",
     "*node -e*/Users/*": "ask", "*node -e*/home/*": "ask", "*node -e*homedir*": "ask", "*node*<<*/Users/*": "ask", "*node*<<*/home/*": "ask",
-    "* > /Users/*": "ask", "* > /home/*": "ask" } }
+    "* > /Users/*": "ask", "* > /home/*": "ask" },
+    // Folders outside the chat's own: ask (asks.mjs approves the false alarms), temp folders are scratch space.
+    "external_directory": { "*": "ask", "/tmp/*": "allow", "/private/tmp/*": "allow" } }
 }

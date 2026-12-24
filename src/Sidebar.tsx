@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { Archive, ArchiveRestore, ChevronDown, Ellipsis, FileDown, FlaskConical, Folder, FolderInput, FolderOpen, FolderOutput, KeyRound, Monitor, Pin, PinOff, Printer, Search, PanelLeft, Pencil, Plus, Settings, SquarePen, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Ellipsis, FileDown, FlaskConical, Folder, FolderInput, FolderOpen, FolderOutput, KeyRound, Monitor, Moon, Pin, PinOff, Printer, Search, PanelLeft, Pencil, Plus, Settings, SquarePen, Trash2, X } from "lucide-react";
 import {
-  archiveSession, chatsSpace, deleteSession, exportChat, unarchiveSession, moveSession, newChat, openLinked, pinSession, printChat, setChatFolder, setProjectTest, openModal, openSession, projectSpace, removeProject, renameProject, renameSession, toggleSidebar, useStore,
+  archiveSession, chatsSpace, deleteSession, exportChat, unarchiveSession, moveSession, newChat, openLinked, pinSession, printChat, setChatFolder, setProjectTest, openModal, openSession, projectSpace, setUnattended, removeProject, renameProject, renameSession, toggleSidebar, useStore,
 } from "./store";
 import type { Backend, Project, Session, Space } from "./types";
 import { spaceKey } from "./types";
@@ -77,6 +77,7 @@ function MoveItems({ session, space, close }: { session: Session; space: Space; 
 const SessionRow = memo(function SessionRow({ session, space, selected, running, child, deep, folders }: { session: Session; space: Space; selected: boolean; running: boolean; child?: boolean; deep?: boolean; folders: string[] }) {
   const [renaming, setRenaming] = useState(false);
   const pinned = !!session.metadata?.hqPinned;
+  const unattended = !!session.metadata?.hqUnattended;
   const folder = (session.metadata?.hqFolder as string | undefined) || "";
   const pickFolder = () => {
     const known = folders.filter((f) => f !== folder);
@@ -104,6 +105,7 @@ const SessionRow = memo(function SessionRow({ session, space, selected, running,
       ) : (
         <span className="grow">
           {pinned && <Pin size={11} className="sb-pin" aria-label="Pinned" />}
+          {unattended && <Moon size={11} className="sb-pin" aria-label="Unattended" />}
           {session.title || "New Chat"}
           {/* Listed under its machine but working in another folder: say which. */}
           {(() => {
@@ -134,6 +136,9 @@ const SessionRow = memo(function SessionRow({ session, space, selected, running,
               </button>
               <button type="button" className="pop-item" onClick={() => (close(), pickFolder())}>
                 <Folder size={15} /><span className="grow">{folder ? "Change folder" : "Put in a folder"}{folder && <small>In “{folder}”</small>}</span>
+              </button>
+              <button type="button" className="pop-item" onClick={() => (close(), setUnattended(space.backend, session.id, !unattended))}>
+                <Moon size={15} /><span className="grow">{unattended ? "Attended again" : "Unattended"}<small>{unattended ? "Prompts wait for you again" : "Refuse its prompts at once so it never waits"}</small></span>
               </button>
               <MoveItems session={session} space={space} close={close} />
               <div className="pop-sep" />

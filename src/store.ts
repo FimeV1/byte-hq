@@ -1653,6 +1653,9 @@ export async function unarchiveSession(backend: string, id: string) {
   await Promise.all([chatsSpace(b), ...state.projects.filter((p) => p.backend === backend).map(projectSpace)].map((sp) => loadSpace(sp)));
 }
 export const pinSession = (backend: string, sid: string, on: boolean) => setSessionMeta(backend, sid, { hqPinned: on ? true : null }).catch(fail("Could not pin"));
+/** Unattended: HQ refuses this chat's permission prompts at once and tells the model, so it never waits for nobody (asks.mjs). */
+export const setUnattended = (backend: string, sid: string, on: boolean) =>
+  setSessionMeta(backend, sid, { hqUnattended: on ? true : null }).catch(fail("Could not change"));
 export const setChatFolder = (backend: string, sid: string, folder: string | null) =>
   setSessionMeta(backend, sid, { hqFolder: folder?.trim() || null }).catch(fail("Could not move"));
 
