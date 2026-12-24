@@ -30,6 +30,9 @@ fs.mkdirSync(out, { recursive: true });
 const copy = (rel) => fs.cpSync(path.join(root, rel), path.join(out, rel), { recursive: true });
 // Every server module (not the terminal setup), the UI, and what the servers read at run time.
 for (const f of fs.readdirSync(root)) if (f.endsWith(".mjs") && f !== "setup.mjs") copy(f);
+// Plain .mjs in src/ is shared by the UI and the server (auto.mjs imports src/reviewGate.mjs); .ts there is UI only.
+fs.mkdirSync(path.join(out, "src"));
+for (const f of fs.readdirSync(path.join(root, "src"))) if (f.endsWith(".mjs")) copy(path.join("src", f));
 for (const rel of ["dist", "review-checklists.md", "plugins", "models", "LICENSE", "README.md", "CONFIG.md"]) copy(rel);
 fs.rmSync(path.join(out, "plugins", "hq-guard", "test.mjs"), { force: true });
 

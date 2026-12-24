@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 - **Shared browser on demand:** Chromium starts when the agent connects or you use the Browser pane, closes after 5
   idle minutes (`browser.idleMinutes`) and when HQ stops, instead of running (and restarting) all the time; a stopped
   HQ no longer leaves an orphan Chromium holding memory. Updating: close a Chromium left by the old HQ once.
